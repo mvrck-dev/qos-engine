@@ -67,7 +67,11 @@ class StripBarriersPass(OptimizationPass):
         return "StripBarriers"
 
     def run(self, qernel: Dict[str, Any]) -> Dict[str, Any]:
-        qernel["gates"] = [g for g in qernel.get("gates", []) if g.get("gate_type") != "BARRIER"]
+        removed = {g["gate_id"] for g in qernel.get("gates", []) if g.get("gate_type") == "BARRIER"}
+        qernel["gates"] = [g for g in qernel.get("gates", []) if g["gate_id"] not in removed]
+        qernel["dependencies"] = [
+            (a, b) for (a, b) in qernel.get("dependencies", []) if a not in removed and b not in removed
+        ]
         return qernel
 
 
