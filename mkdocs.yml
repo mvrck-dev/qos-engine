@@ -1,0 +1,59 @@
+site_name: QOS Engine Documentation
+site_description: Hardware-Agnostic Quantum Operating System Compiler, Virtualizer, Router & HRRN Kernel
+site_url: https://mvrck-dev.github.io/qos-engine/
+repo_url: https://github.com/mvrck-dev/qos-engine
+repo_name: mvrck-dev/qos-engine
+docs_dir: docs/mkdocs
+site_dir: site
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: teal
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: teal
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Architecture: architecture.md
+  - CLI & Live Operations: cli-guide.md
+  - IR & Frontends: ir-and-frontends.md
+  - Optimizer & Rust Core: optimizer-and-rust.md
+  - Virtualizer & HAL: virtualizer-hal.md
+  - Runtime Kernel: runtime-kernel.md
+  - Extensibility (Vendors & QIRs): extensibility.md
+  - gRPC & Verification: grpc-and-verification.md
+  - Testing, Benchmarks & TKET2: testing-and-benchmarks.md

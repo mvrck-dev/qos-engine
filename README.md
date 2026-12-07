@@ -39,6 +39,16 @@ qos-cli docs
 qos-cli docs optimizer
 qos-cli docs --all
 
+# Preprogrammed explained scenarios, QIR inspector & hardware-agnostic comparisons
+qos-cli scenarios
+qos-cli run-scenario --all
+qos-cli test-qir
+qos-cli test-agnostic
+
+# Generate new vendor HAL backends or frontend QIR adapters + tests
+qos-cli scaffold vendor rigetti --topology grid --qubits 16
+qos-cli scaffold adapter braket --source-type BraketCircuit
+
 # Live interactive operational walkthrough across all Quantum OS layers
 qos-cli live --jobs 10
 
@@ -91,4 +101,6 @@ mypy qos_engine
 
 ## Documentation
 
-The full technical reference manual (architecture diagrams, IR schemas, C++/Rust/HAL/Runtime APIs, gRPC contract, and build guide) is available at [docs/QOS-documentation.pdf](docs/QOS-documentation.pdf).
+- **MkDocs Static Site:** Extensive multi-page documentation lives in [docs/mkdocs/](docs/mkdocs/index.md) (`mkdocs.yml`). Preview locally with `mkdocs serve` or build with `mkdocs build --strict`.
+- **Technical Reference PDF:** [docs/QOS-documentation.pdf](docs/QOS-documentation.pdf)
+- **Built-In Terminal Manual:** `qos-cli docs --all`

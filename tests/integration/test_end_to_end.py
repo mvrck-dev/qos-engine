@@ -484,3 +484,41 @@ def test_partition_cut_qernel_and_scheduler_bundling():
         assert any(len(b) == 2 for b in bundles)
 
     asyncio.run(_bundle())
+
+
+def test_cli_scenarios_qir_agnostic_and_scaffold(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["qos-cli", "scenarios"])
+    cli_main()
+    assert "QOS Engine Preprogrammed Interactive Scenarios" in capsys.readouterr().out
+
+    monkeypatch.setattr(sys, "argv", ["qos-cli", "run-scenario", "--all"])
+    cli_main()
+    out_sc = capsys.readouterr().out
+    assert "Result [bell-qasm3]: PASS" in out_sc
+    assert "Result [grpc-roundtrip]: PASS" in out_sc
+
+    monkeypatch.setattr(sys, "argv", ["qos-cli", "test-qir"])
+    cli_main()
+    assert "QIR Cross-Layer Inspection" in capsys.readouterr().out
+
+    monkeypatch.setattr(sys, "argv", ["qos-cli", "test-agnostic"])
+    cli_main()
+    assert "Hardware-Agnostic Cross-Topology Evaluation" in capsys.readouterr().out
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["qos-cli", "scaffold", "vendor", "rigetti_test", "--topology", "grid", "--qubits", "8", "--out-dir", str(tmp_path)],
+    )
+    cli_main()
+    assert (tmp_path / "qos_engine" / "virtualizer" / "backends" / "rigetti_test_backend.py").is_file()
+    assert (tmp_path / "tests" / "unit" / "test_rigetti_test_backend.py").is_file()
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["qos-cli", "scaffold", "adapter", "quil_test", "--source-type", "Program", "--out-dir", str(tmp_path)],
+    )
+    cli_main()
+    assert (tmp_path / "qos_engine" / "frontend" / "adapters" / "quil_test_adapter.py").is_file()
+    assert (tmp_path / "tests" / "unit" / "frontend" / "test_quil_test_adapter.py").is_file()

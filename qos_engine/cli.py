@@ -9,6 +9,7 @@ import json
 import ssl
 import sys
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 import grpc
@@ -23,6 +24,14 @@ from rich.text import Text
 
 from qos_engine import IBMRuntimeBackend, IonQBackend, QOSEngine, __version__
 from qos_engine.cli_docs import list_topics, show_docs
+from qos_engine.cli_scaffold import scaffold_adapter, scaffold_vendor
+from qos_engine.cli_scenarios import (
+    list_scenario_keys,
+    run_scenarios,
+    show_scenarios,
+    test_hardware_agnostic,
+    test_qir_pipeline,
+)
 from qos_engine.main import QosServiceServicer, run_server
 from qos_engine.proto import qos_engine_pb2, qos_engine_pb2_grpc
 from qos_engine.runtime.knitter import Knitter, KnitTask
@@ -424,9 +433,11 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         "Examples:\n"
         "  qos-cli doctor\n"
         "  qos-cli docs optimizer\n"
+        "  qos-cli scenarios && qos-cli run-scenario --all\n"
+        "  qos-cli test-qir && qos-cli test-agnostic\n"
+        "  qos-cli scaffold vendor rigetti --topology grid --qubits 16\n"
+        "  qos-cli scaffold adapter braket --source-type BraketCircuit\n"
         "  qos-cli live --jobs 12\n"
-        "  qos-cli compile --circuit circuit.qasm --partition\n"
-        "  qos-cli serve & qos-cli submit --circuit circuit.qasm && qos-cli top --once\n"
     )
     parser = argparse.ArgumentParser(
         prog="qos-cli",
@@ -475,8 +486,36 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p_live = subparsers.add_parser("live", help="Run live interactive multi-layer Quantum OS suite")
     p_live.add_argument("--jobs", type=int, default=10, help="Concurrent gRPC jobs to stream")
 
+    subparsers.add_parser("scenarios", help="List preprogrammed explained Quantum OS scenarios")
+
+    p_run_sc = subparsers.add_parser("run-scenario", help="Run one or all explained scenarios")
+    p_run_sc.add_argument("name", nargs="?", choices=list_scenario_keys(), help="Scenario key")
+    p_run_sc.add_argument("--all", action="store_true", dest="run_all", help="Run every scenario")
+
+    p_tqir = subparsers.add_parser("test-qir", help="Inspect & validate QASM across Python/C++/Rust QIRs")
+    p_tqir.add_argument("--circuit", default=None, help="Path to OpenQASM file (optional sample if omitted)")
+    p_tqir.add_argument("--qasm", default=None, help="Inline OpenQASM string")
+
+    p_tagn = subparsers.add_parser("test-agnostic", help="Run one circuit across IBM, Rust, and IonQ targets")
+    p_tagn.add_argument("--circuit", default=None, help="Path to OpenQASM file (optional sample if omitted)")
+    p_tagn.add_argument("--qasm", default=None, help="Inline OpenQASM string")
+
+    p_scaf = subparsers.add_parser("scaffold", help="Generate a new hardware vendor backend or QIR adapter")
+    scaf_sub = p_scaf.add_subparsers(dest="kind", required=True)
+    p_scaf_v = scaf_sub.add_parser("vendor", help="Scaffold a QuantumBackend HAL adapter + pytest suite")
+    p_scaf_v.add_argument("name", help="Vendor name (e.g. rigetti, braket)")
+    p_scaf_v.add_argument("--topology", default="grid", choices=["linear", "grid", "heavy-hex", "all-to-all"])
+    p_scaf_v.add_argument("--qubits", type=int, default=16, help="Qubit count")
+    p_scaf_v.add_argument("--out-dir", default=".", help="Project root directory")
+
+    p_scaf_a = scaf_sub.add_parser("adapter", help="Scaffold a frontend QIR adapter + pytest suite")
+    p_scaf_a.add_argument("name", help="Platform/QIR name (e.g. quil, braket)")
+    p_scaf_a.add_argument("--source-type", default="Circuit", help="Source circuit class name")
+    p_scaf_a.add_argument("--out-dir", default=".", help="Project root directory")
+
     args = parser.parse_args(argv)
     host = getattr(args, "host", None) or "127.0.0.1:50051"
+    sample_qasm = 'OPENQASM 3.0; include "stdgates.inc"; qubit[4] q; h q[0]; cx q[0], q[3]; cx q[1], q[2];'
 
     if args.action == "submit":
         _cmd_submit(host, args.circuit)
@@ -497,6 +536,46 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             sys.exit(1)
     elif args.action == "live":
         _cmd_live(args.jobs)
+    elif args.action == "scenarios":
+        _banner()
+        show_scenarios(console)
+    elif args.action == "run-scenario":
+        _banner()
+        keys = list_scenario_keys() if args.run_all else ([args.name] if args.name else [])
+        if not keys:
+            err_console.print("[bold red]Specify a scenario key or --all.[/]")
+            sys.exit(1)
+        if not run_scenarios(console, keys):
+            sys.exit(1)
+    elif args.action == "test-qir":
+        _banner()
+        src = args.qasm or (_read_qasm(args.circuit) if args.circuit else sample_qasm)
+        test_qir_pipeline(console, src)
+    elif args.action == "test-agnostic":
+        _banner()
+        src = args.qasm or (_read_qasm(args.circuit) if args.circuit else sample_qasm)
+        test_hardware_agnostic(console, src)
+    elif args.action == "scaffold":
+        _banner()
+        try:
+            if args.kind == "vendor":
+                scaffold_vendor(
+                    args.name,
+                    topology=args.topology,
+                    num_qubits=args.qubits,
+                    root_dir=Path(args.out_dir),
+                    console=console,
+                )
+            elif args.kind == "adapter":
+                scaffold_adapter(
+                    args.name,
+                    source_type=args.source_type,
+                    root_dir=Path(args.out_dir),
+                    console=console,
+                )
+        except (ValueError, FileExistsError) as exc:
+            err_console.print(f"[bold red]Scaffold error:[/] {exc}")
+            sys.exit(1)
 
 
 __all__ = ["main"]

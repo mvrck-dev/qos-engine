@@ -31,6 +31,7 @@ htmlcov/
 
 # Generated docs build output
 docs/rst/_build/
+site/
 
 # OS / editor noise
 .DS_Store

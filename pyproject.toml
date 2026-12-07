@@ -32,7 +32,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-cov", "black", "flake8", "mypy", "pybind11>=2.12", "maturin>=1.16,<2", "build", "twine"]
-docs = ["sphinx>=7", "sphinx-rtd-theme>=2", "rst2pdf>=0.101"]
+docs = ["sphinx>=7", "sphinx-rtd-theme>=2", "rst2pdf>=0.101", "mkdocs>=1.6", "mkdocs-material>=9.5"]
 
 [project.scripts]
 qos-cli = "qos_engine.cli:main"
