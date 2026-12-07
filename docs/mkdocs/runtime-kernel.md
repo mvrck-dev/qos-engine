@@ -1,48 +1,50 @@
-# Runtime Kernel: Estimator, Scheduler, Bundler & Knitter
+# Runtime Kernel: Estimator, Scheduler, Bundler & Knitter Internals
 
-## Analytic Fidelity Estimator (`qos_engine.runtime.estimator`)
+## 1. Analytic Fidelity Estimator (`qos_engine/runtime/estimator.py`)
 
-Before scheduling, `Estimator.estimate(qernel_data, calibration, layout)` predicts execution fidelity from static calibration data:
+`Estimator` computes static pre-execution fidelity without invoking noisy statevector simulation:
 
 $$
 F_{\text{total}} = \text{clamp}\!\left(F_{\text{readout}} \cdot F_{\text{gate}} \cdot F_{\text{decoherence}},\ 0,\ 1\right)
 $$
 
-* $F_{\text{readout}} = \prod_{i \in \text{qubits}} (1 - \varepsilon_{\text{readout}, i})$
-* $F_{\text{gate}} = \prod_{g \in \text{gates}} (1 - \varepsilon_{\text{gate}, g})$
-* $F_{\text{decoherence}} = \prod_{i \in \text{qubits}} \exp(-t_{\text{exec}} / T_{2, i})$
+### Internal Computation Steps
+1. **Execution Time Inference (`_infer_execution_time_ns`):** Uses `qernel_data["execution_time_ns"]` when available; otherwise sums gate durations using `calibration.gate_duration(gate, qubits)` with superconducting fallbacks (`cx/cz = 300ns`, `ecr = 350ns`, `sx/x/h/s/t = 50ns`, `rz/id = 0ns` virtual Z-gates, `measure/reset = 1000ns`).
+2. **Readout Term:** $F_{\text{readout}} = \prod_{q \in \text{used\_physical}} (1 - \varepsilon_{\text{readout}}(q))$.
+3. **Gate Error Term:** Skips zero-error virtual/bookkeeping gates (`{"barrier", "snapshot", "id", "rz"}`). For 2-qubit gates (`cx`, `cz`, `ecr`, `rzx`, `rxx`, `swap`, `iswap`, `cp`), averages calibration errors over adjacent physical pairs (`_average_2q_error`, 1% fallback); for 1-qubit gates, averages per-qubit errors (`_average_1q_error`, 0.1% fallback).
+4. **Decoherence Term:** $F_{\text{decoherence}} = \prod_{q} \exp(-t_{\text{exec}} / T_2(q))$ using `default_t2_ns = 100,000 ns` when calibration omits $T_2$.
+5. **Dominant Source Reporting:** Flags `'readout'`, `'gate'`, or `'decoherence'` corresponding to $\min(F_{\text{readout}}, F_{\text{gate}}, F_{\text{decoherence}})$.
 
-`estimate_across_backends(qernel_data, backends)` ranks all candidate QPUs best-first.
+## 2. Asynchronous Schedulers
 
-## Asynchronous Schedulers
+### `Scheduler` (`qos_engine/runtime/scheduler.py`)
+* Protects `queue` and `completed` lists with `asyncio.Lock`.
+* `_estimate_execution_time()` runs memoized longest-path DP over `qir_dag` durations when present, falling back to gate-count summation.
+* **Policies:**
+  * `HRRNPolicy`: $\max_j \frac{(t_{\text{now}} - t_{\text{arrival}, j}) + S_j}{S_j}$, preventing starvation of deep circuits.
+  * `FormulaPolicy(c=0.5, beta=0.5)`: Anchors $ref$ to the oldest queued job and scores every candidate relative to $ref$:
+    $$\text{Score} = c \cdot \frac{f_2 - f_1}{f_1} - (1 - c) \cdot \frac{t_2 - t_1}{t_1} + \beta \cdot \frac{u_2 - u_1}{u_1}$$
 
-### `qos_engine.runtime.scheduler.Scheduler`
+### `HRRNScheduler` (`qos_engine/scheduler.py`)
+Powers `QosServiceServicer` (gRPC daemon), parsing OpenQASM 2.0/3.0 jobs, computing HRRN priority, running `bundle_jobs(topology)` via `qos_mp_core`, and executing `process_once()` / `run()` asynchronously.
 
-Protects concurrent job submission and dispatch with `asyncio.Lock` across two policies:
+## 3. C++17 Spatial Multi-Programmer (`qos_mp_core/bundler.cpp`)
 
-* **`HRRNPolicy`:** Selects highest response ratio $R = \frac{W + S}{S}$ where $W$ is wait time and $S$ is estimated execution time (`qir_dag` critical-path sum or gate-count fallback).
-* **`FormulaPolicy` (Paper Eq. 1):** Evaluates candidate jobs relative to the longest-waiting baseline:
+`MultiProgrammer::bundle(pending)` packs independent Qernels onto disjoint physical regions:
 
-$$
-\text{Score} = c \cdot \frac{f_2 - f_1}{f_1} - (1 - c) \cdot \frac{t_2 - t_1}{t_1} + \beta \cdot \frac{u_2 - u_1}{u_1}
-$$
+1. **First-Fit Decreasing Sort:** `std::stable_sort` orders pending `QernelDescriptor`s by descending `num_qubits` to minimize chip fragmentation.
+2. **Compatibility Filtering:** Pairs `(a, b)` must satisfy:
+   * Capacity: `|Q_a| + |Q_b| <= |Q_hw|`
+   * Score: $q_c = \alpha u_{\text{eff}} + \beta \text{ER}_b + \gamma \text{PA}_b \ge \text{compat\_threshold}$ (weights auto-normalized, default `0.4 / 0.3 / 0.3`, threshold `0.6`).
+3. **Disjoint Connected Subgraph Search (`find_disjoint_placements`):**
+   * Runs BFS from candidate seeds on `hw.adjacency()` to find a connected subgraph $S_a$ of size $|Q_a|$.
+   * Removes $S_a$ from allowed vertices (`V \ S_a`) and runs BFS for a connected subgraph $S_b$ of size $|Q_b|$.
+   * If `a` and `b` already have overlapping layouts (`layouts_overlap`), re-places `b` via `try_place_around_existing` or falls back to singleton bundles.
 
-### `qos_engine.scheduler.HRRNScheduler`
+## 4. Circuit Partitioning & Map-Reduce `Knitter` (`qos_engine/runtime/knitter.py`)
 
-Powers the gRPC daemon (`QosServiceServicer`), parsing OpenQASM 2.0/3.0 jobs, running `bundle_jobs(topology)` via C++17 `qos_mp_core`, and processing jobs asynchronously.
-
-## C++17 Spatial Multi-Programmer (`qos_mp_core`)
-
-Implemented in `qos_engine/runtime/multi_programmer/core_cpp/bundler.cpp`:
-
-$$
-q_c = \alpha \cdot u_{\text{eff}} + \beta \cdot \text{ER}_b + \gamma \cdot \text{PA}_b, \qquad u_{\text{eff}} = \frac{|Q_a| + |Q_b|}{|Q_{\text{hw}}|}
-$$
-
-Compatible Qernels ($q_c \ge 0.6$) are assigned to **disjoint connected subgraphs** found via BFS over `HardwareTopology.coupling_map`.
-
-## Result Recombination (`qos_engine.runtime.knitter`)
-
-* **`Knitter.unbundle(bundled_result, qernel_sizes)`:** Slices concatenated multi-programmed measurement bitstrings back into per-Qernel count dictionaries.
-* **`partition_cut_qernel(qernel)`:** Splits virtually cut circuits into independent connected-component sub-Qernels.
-* **`Knitter.knit(sub_results, original_num_qubits)`:** Parallel `ProcessPoolExecutor` probability conversion (Map) followed by tensor-product reconstruction $P(ab) = P(a) \cdot P(b)$ (Reduce).
+* **`partition_cut_qernel(qernel)`:** Removes gates tagged `is_virtual_cut=True`, runs connected-component DFS over the remaining qubit interaction graph, and emits self-contained sub-Qernels with remapped local `0..k-1` qubit indices and preserved `qubit_map`.
+* **`Knitter.unbundle(bundled_result, qernel_sizes)`:** Validates `len(bitstring) == sum(qernel_sizes)` and slices concatenated registers into per-Qernel histograms.
+* **`Knitter.knit(sub_results, original_num_qubits)`:**
+  * **Map Phase:** Converts each `KnitTask.result_counts` to probabilities across `ProcessPoolExecutor` workers (falling back to uniform $2^{-n}$ if a worker fails).
+  * **Reduce Phase:** Folds partial distributions left-to-right via outer tensor product $P(ab) = P(a) \cdot P(b)$, then normalizes and prunes zero entries.

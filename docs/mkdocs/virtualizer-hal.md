@@ -1,35 +1,28 @@
-# Virtualizer & Hardware Abstraction Layer (HAL)
+# Virtualizer & Hardware Abstraction Layer (HAL) Internals
 
-The Virtualizer (`qos_engine/virtualizer/hal.py`) enforces the boundary between vendor-neutral QOS compilation and vendor-specific quantum hardware.
+The HAL (`qos_engine/virtualizer/hal.py`) enforces strict vendor isolation and production hardware contracts.
 
-## Vendor-Neutral HAL Data Types
+## 1. Core HAL Contracts
 
-| Type | Role | Key Fields / Methods |
-| :--- | :--- | :--- |
-| `CouplingMap` | Physical qubit graph | `from_edges()`, `fully_connected()`, `get_edges()`, `get_neighbors()`, `is_connected()`, `num_qubits()` |
-| `CalibrationData` | Hardware noise snapshot | `readout_errors`, `gate_errors`, `t1_times_us`, `t2_times_us`, `gate_durations_ns`, `last_calibrated` |
-| `PhysicalCircuit` | Transpiled vendor-neutral circuit | `num_physical_qubits`, `instructions`, `logical_to_physical`, `backend_name`, `depth`, `swap_count` |
-| `QuantumBackend` | Abstract HAL contract | `get_coupling_map()`, `get_calibration_data()`, `get_num_qubits()`, `get_backend_name()`, `get_connectivity_type()`, `transpile()`, `execute()` |
+* **`CouplingMap`:** Stores a directed adjacency list `List[Tuple[int, int]]` plus `_num_qubits`. Exposes `from_edges()`, `fully_connected(n)`, `get_neighbors(q)`, and `is_connected(q1, q2)`.
+* **`CalibrationData`:** Standardizes units across heterogeneous vendors:
+  * `readout_errors`: per-qubit SPAM probability $\in [0, 1]$
+  * `gate_errors`: average 2-qubit error probability per qubit $\in [0, 1]$
+  * `t1_times_us`, `t2_times_us`: coherence times in **microseconds** (converted from seconds via `1e6` in `IBMRuntimeBackend`)
+  * `gate_durations_ns`: gate durations in **nanoseconds** (converted from seconds via `1e9`)
+* **`PhysicalCircuit`:** Immutable output of `QuantumBackend.transpile()`, carrying `instructions`, `logical_to_physical` layout dict, `depth`, `swap_count`, and backend `metadata`.
 
-## Concrete Backends
+## 2. Backend Implementations & Strict Execution Rules
 
-### `IBMRuntimeBackend`
+### `IBMRuntimeBackend` (`qos_engine/virtualizer/backends/ibm_runtime_backend.py`)
+* **Construction:** Accepts an explicit `QiskitRuntimeService` (`from_service`), an existing Qiskit `BackendV2` (`from_backend`), or credentials (`channel`, `instance`, `token`). Raises `RuntimeError` if neither credentials nor an explicit backend exist.
+* **Transpilation:** Delegates layout and routing to `generate_preset_pass_manager(optimization_level=0..3, backend=self._backend)`, converts resulting Qiskit instructions into vendor-neutral `PhysicalCircuit.instructions`, and computes `swap_count`.
+* **Execution Reconstruction:** Converts `PhysicalCircuit.instructions` back into a `QuantumCircuit` mapped to IBM basis gates (`h, x, y, z, s, sdg, t, tdg, sx, rx, rz, cx, cz, ecr, swap, id, measure, reset, barrier`) and dispatches via `qiskit_ibm_runtime.SamplerV2(mode=self._backend)`.
 
-Located in `qos_engine/virtualizer/backends/ibm_runtime_backend.py`:
-
-* Construct via `IBMRuntimeBackend.from_service(service, "ibm_brisbane")` or `IBMRuntimeBackend.from_backend(backend_v2)`.
-* Transpiles via `qiskit.transpiler.preset_passmanagers.generate_preset_pass_manager`.
-* Executes physical circuits via `qiskit_ibm_runtime.SamplerV2`.
-
-### `IonQBackend`
-
-Located in `qos_engine/virtualizer/backends/ionq_backend.py`:
-
-* Models trapped-ion hardware with `CouplingMap.fully_connected(num_qubits)` (`get_connectivity_type() == "all-to-all"`).
-* Maps logical circuits with **0 routing SWAPs**.
-* Requires an explicit `executor` callable or `IONQ_API_KEY` environment variable.
+### `IonQBackend` (`qos_engine/virtualizer/backends/ionq_backend.py`)
+* **Topology:** Exposes `CouplingMap.fully_connected(num_qubits)` (`get_connectivity_type() == "all-to-all"`), compiling circuits with **0 inserted routing SWAPs**.
+* **Contract:** Requires an explicit `executor` callable or `IONQ_API_KEY` environment variable, raising `RuntimeError` otherwise.
 
 ### `TopologyRouter` & `BackendRegistry`
-
-* `TopologyRouter(backend)` (`qos_engine/topology.py`) explicitly requires a backend exposing `.target` and raises `ValueError` if `backend=None`.
-* `BackendRegistry` (`qos_engine/virtualizer/backends/registry.py`) registers, resolves (case-insensitively), lists, and removes concrete `QuantumBackend` instances.
+* **`TopologyRouter(backend)`:** Explicitly rejects `backend=None` (`ValueError`) and backends lacking `.target`, guaranteeing tests and production workloads never silently fall back to hidden mock providers.
+* **`BackendRegistry`:** Thread-safe/case-insensitive lookup map for concrete `QuantumBackend` instances (`register`, `register_many`, `get`, `names`, `remove`).

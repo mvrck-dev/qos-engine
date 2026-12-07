@@ -52,6 +52,14 @@ qos-cli scaffold adapter braket --source-type BraketCircuit
 # Live interactive operational walkthrough across all Quantum OS layers
 qos-cli live --jobs 10
 
+# Built-in interactive reference manual right in your terminal
+qos-cli docs
+qos-cli docs optimizer
+qos-cli docs --all
+
+# Live interactive operational walkthrough across all Quantum OS layers
+qos-cli live --jobs 10
+
 # Environment & C++/Rust native core diagnostics
 qos-cli doctor
 

@@ -1,33 +1,56 @@
-# Middle-End Optimizer & Rust Compiler Core
+# Middle-End Optimizer & Rust `qos_compiler_core` Internals
 
-## 4-Stage `OptimizerPipeline`
+Implemented across `qos_engine/optimizer/passes.py`, `qos_engine/optimizer/native_passes.py`, and `native/rust/src/lib.rs`.
 
-Defined in `qos_engine/optimizer/passes.py`, `Optimizer` (`OptimizerPipeline`) transforms a deep copy of the analyzed Qernel across four deterministic passes:
+## 1. 4-Stage `OptimizerPipeline` Execution Model
 
-1. **`GateCancellationPass` (Python DAG):** Removes immediately adjacent DAG pairs on identical qubit tuples for self-inverses (`H`, `X`, `Y`, `Z`, `CX`, `CY`, `CZ`, `SWAP`) and adjoint pairs (`S`/`S_DG`/`SDG`, `T`/`T_DG`/`TDG`), rewiring predecessor-to-successor dependency edges.
-2. **`NativeRustOptimizationPass` (Rust `qos_compiler_core`):** Marshals the Qernel into a native Rust `NativeCircuit`, executes barrier removal, disjoint-wire commuting inverse cancellation, and `RZ` angle merging, then reconstructs Qernel gates and dependencies.
-3. **`FrozenQubitsPass`:** Inspects `refined_qir_edges` and freezes up to `max(1, budget // 2)` hotspot qubits whose interaction degree exceeds `degree_threshold=4`.
-4. **`CircuitCutterPass`:** Identifies weight-1 edges in `refined_qir_edges` up to `optimization_budget`, tagging matching 2-qubit gates with `is_virtual_cut=True` for `partition_cut_qernel()` and `Knitter.knit()`.
+Each pass receives a deep copy of the Qernel dictionary (isolating mutations) and returns the transformed Qernel. Exceptions in optional passes are caught and logged so the pipeline degrades gracefully:
 
-## Rust `qos_compiler_core` Internals
-
-Implemented in `native/rust/src/lib.rs` with `PyO3`:
-
-### Disjoint-Wire Commutation
-
-Both `cancel_adjacent_inverse_pairs()` and `merge_rz()` scan forward past intervening gates $k \in (i+1)..j$ whenever $k$ shares **no qubits** with gate $i$, stopping immediately if any intervening gate overlaps a qubit of gate $i$.
-
-```python
-import qos_compiler_core
-
-c = qos_compiler_core.NativeCircuit(2)
-c.add_gate("h", [0])
-c.add_gate("s", [1])       # Disjoint qubit: H commutes past S
-c.add_gate("h", [0])
-assert c.cancel_adjacent_inverse_pairs() == 2
+```text
+Analyzed Qernel
+   ├──▶ 1. GateCancellationPass        (Python DAG fixed-point cancellation)
+   ├──▶ 2. NativeRustOptimizationPass  (Rust PyO3 wire-commuting passes; skipped if unbuilt)
+   ├──▶ 3. FrozenQubitsPass            (Prunes hotspot qubits > degree_threshold)
+   └──▶ 4. CircuitCutterPass           (Flags weight-1 bridge gates with is_virtual_cut=True)
 ```
 
-### Routing Algorithms: `route_linear` & `route_lookahead`
+### `GateCancellationPass` (DAG Fixed-Point Elimination)
+1. Builds `successors` and `predecessors` adjacency lists from `dependencies`.
+2. Iteratively scans until `changed == False`. A gate pair `(gid, succ_id)` cancels if:
+   * Both touch the exact same sorted qubit tuple,
+   * Both form a self-inverse (`H`, `X`, `Y`, `Z`, `CX`, `CY`, `CZ`, `SWAP`) or an adjoint pair (`S`/`S_DG`/`SDG`, `T`/`T_DG`/`TDG`), **and**
+   * `succ_preds == [gid]` (no intervening dependency on shared qubits).
+3. Rewires every predecessor of `gid` directly to every successor of `succ_id` before filtering cancelled IDs out.
 
-* **`route_linear(coupling_edges)`:** Inserts minimum BFS shortest-path `SWAP` chains per non-adjacent two-qubit gate and remaps both two-qubit and subsequent single-qubit gates through `layout`. Raises `RuntimeError` if a coupling graph is disconnected.
-* **`route_lookahead(coupling_edges, lookahead_depth=5)`:** Precomputes all-pairs BFS shortest distances and scores adjacent candidate `SWAP`s by current gate distance plus exponentially decayed future distances over the next `lookahead_depth` two-qubit gates.
+### `FrozenQubitsPass` & `CircuitCutterPass`
+* **`FrozenQubitsPass(degree_threshold=4, budget=...)`:** Computes each qubit's weighted degree from `refined_qir_edges`, selects up to `budget` qubits strictly exceeding `degree_threshold`, removes all gates touching those qubits, and records `frozen_qubits`.
+* **`CircuitCutterPass(budget=2)`:** Scans `refined_qir_edges` for `weight == 1`, locates the corresponding 2-qubit gate, tags `gate["is_virtual_cut"] = True`, and records `cut_gate_ids` and `num_cuts`. Downstream `partition_cut_qernel()` uses these flags to decompose the circuit into independent connected-component sub-Qernels.
+
+## 2. Rust `NativeCircuit` Internals (`qos_compiler_core`)
+
+### Wire-Commuting Peephole Optimization
+Unlike naive peephole optimizers that only inspect consecutive vector entries `i` and `i + 1`, `NativeCircuit` implements **qubit-wire commutation**:
+
+* **`cancel_adjacent_inverse_pairs()`:** For gate `i`, scans forward `j = i+1 .. n-1`:
+  * If `gates[j].qubits == gates[i].qubits` and `gates_cancel(gates[i], gates[j])` (`|theta_a + theta_b| < 1e-12` for `RX`/`RY`/`RZ`, or inverse/adjoint pair), removes `j` and `i` and restarts fixed-point pass.
+  * If `shares_qubit(gates[i].qubits, gates[j].qubits)` is true (non-cancelling gate overlaps a wire), **breaks immediately** to preserve operator ordering.
+* **`merge_rz()`:** Uses the identical disjoint-wire commutation barrier to fold consecutive same-qubit `RZ` rotations past unrelated gates on other qubits (`theta = theta_1 + theta_2`).
+
+### Hardware Routing Logic: `route_linear` vs. `route_lookahead`
+
+#### `route_linear(coupling_edges)`
+1. Maintains a mutable logical-to-physical permutation vector `layout[logical_q] = physical_q` (initialized to identity `0..n-1`).
+2. Single-qubit gates map through `layout[*q]`.
+3. When a two-qubit gate `(p0, p1)` is not adjacent in `coupling_edges`, runs unweighted BFS `shortest_path(&adjacency, p0, p1)` (raising `RuntimeError` on disconnected graphs).
+4. Emits physical `swap(a, b)` gates along `path.windows(2)` up to `path.len() - 2`, permuting `layout` in place via `swap_layout(&mut layout, a, b)` so all subsequent 1-qubit and 2-qubit gates follow the moved logical qubits.
+
+#### `route_lookahead(coupling_edges, lookahead_depth=5)`
+1. Precomputes an all-pairs BFS shortest-path distance matrix `dist[u][v]`.
+2. While `(p0, p1)` is non-adjacent, enumerates candidate adjacent `SWAP`s touching `p0` or `p1` that **strictly decrease** `dist[p0][p1]` (guaranteeing termination).
+3. Scores each candidate SWAP by combining immediate post-SWAP distance with exponentially decayed distances across the next `lookahead_depth` two-qubit gates:
+
+$$
+\text{Score}(\text{SWAP}) = d_{\text{new}}(p_0, p_1) + \sum_{k=1}^{\text{depth}} 0.5 \cdot (0.6)^{k-1} \cdot d_{\text{new}}\!\left(g_k\right)
+$$
+
+This prefers SWAPs that bring the active gate together **while simultaneously moving qubits closer for upcoming multi-qubit gates**.

@@ -50,6 +50,7 @@ nav:
   - Home: index.md
   - Architecture: architecture.md
   - CLI & Live Operations: cli-guide.md
+  - Hands-On Cookbook: cookbook.md
   - IR & Frontends: ir-and-frontends.md
   - Optimizer & Rust Core: optimizer-and-rust.md
   - Virtualizer & HAL: virtualizer-hal.md
