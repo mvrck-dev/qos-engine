@@ -44,6 +44,16 @@ class QosServiceStub:
                 request_serializer=qos__engine_dot_proto_dot_qos__engine__pb2.GetQueueStatusRequest.SerializeToString,
                 response_deserializer=qos__engine_dot_proto_dot_qos__engine__pb2.GetQueueStatusResponse.FromString,
                 _registered_method=True)
+        self.CancelJob = channel.unary_unary(
+                '/qos_engine.QosService/CancelJob',
+                request_serializer=qos__engine_dot_proto_dot_qos__engine__pb2.CancelJobRequest.SerializeToString,
+                response_deserializer=qos__engine_dot_proto_dot_qos__engine__pb2.CancelJobResponse.FromString,
+                _registered_method=True)
+        self.GetEngineMetrics = channel.unary_unary(
+                '/qos_engine.QosService/GetEngineMetrics',
+                request_serializer=qos__engine_dot_proto_dot_qos__engine__pb2.GetEngineMetricsRequest.SerializeToString,
+                response_deserializer=qos__engine_dot_proto_dot_qos__engine__pb2.GetEngineMetricsResponse.FromString,
+                _registered_method=True)
 
 
 class QosServiceServicer:
@@ -61,6 +71,18 @@ class QosServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def CancelJob(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetEngineMetrics(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_QosServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -73,6 +95,16 @@ def add_QosServiceServicer_to_server(servicer, server):
                     servicer.GetQueueStatus,
                     request_deserializer=qos__engine_dot_proto_dot_qos__engine__pb2.GetQueueStatusRequest.FromString,
                     response_serializer=qos__engine_dot_proto_dot_qos__engine__pb2.GetQueueStatusResponse.SerializeToString,
+            ),
+            'CancelJob': grpc.unary_unary_rpc_method_handler(
+                    servicer.CancelJob,
+                    request_deserializer=qos__engine_dot_proto_dot_qos__engine__pb2.CancelJobRequest.FromString,
+                    response_serializer=qos__engine_dot_proto_dot_qos__engine__pb2.CancelJobResponse.SerializeToString,
+            ),
+            'GetEngineMetrics': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetEngineMetrics,
+                    request_deserializer=qos__engine_dot_proto_dot_qos__engine__pb2.GetEngineMetricsRequest.FromString,
+                    response_serializer=qos__engine_dot_proto_dot_qos__engine__pb2.GetEngineMetricsResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -129,6 +161,60 @@ class QosService:
             '/qos_engine.QosService/GetQueueStatus',
             qos__engine_dot_proto_dot_qos__engine__pb2.GetQueueStatusRequest.SerializeToString,
             qos__engine_dot_proto_dot_qos__engine__pb2.GetQueueStatusResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CancelJob(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/qos_engine.QosService/CancelJob',
+            qos__engine_dot_proto_dot_qos__engine__pb2.CancelJobRequest.SerializeToString,
+            qos__engine_dot_proto_dot_qos__engine__pb2.CancelJobResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetEngineMetrics(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/qos_engine.QosService/GetEngineMetrics',
+            qos__engine_dot_proto_dot_qos__engine__pb2.GetEngineMetricsRequest.SerializeToString,
+            qos__engine_dot_proto_dot_qos__engine__pb2.GetEngineMetricsResponse.FromString,
             options,
             channel_credentials,
             insecure,

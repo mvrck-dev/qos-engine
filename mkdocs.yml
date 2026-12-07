@@ -56,11 +56,20 @@ nav:
   - Home: index.md
   - Architecture: architecture.md
   - CLI & Live Operations: cli-guide.md
-  - Hands-On Cookbook: cookbook.md
-  - IR & Frontends: ir-and-frontends.md
-  - Optimizer & Rust Core: optimizer-and-rust.md
-  - Virtualizer & HAL: virtualizer-hal.md
-  - Runtime Kernel: runtime-kernel.md
-  - Extensibility (Vendors & QIRs): extensibility.md
-  - gRPC & Verification: grpc-and-verification.md
-  - Testing, Benchmarks & TKET2: testing-and-benchmarks.md
+  - Core Subsystems:
+      - IR & Frontends: ir-and-frontends.md
+      - Optimizer & Rust Core: optimizer-and-rust.md
+      - Virtualizer & HAL: virtualizer-hal.md
+      - Runtime Kernel: runtime-kernel.md
+      - Error Mitigation & Profiling: error-mitigation.md
+      - Native C++ & Rust FFI: native-ffi-internals.md
+      - gRPC & Verification: grpc-and-verification.md
+  - Tutorials & Recipes:
+      - Hands-On Cookbook: cookbook.md
+      - End-to-End VQE & ZNE: tutorials/vqe-and-zne.md
+      - Custom Passes & Routing: tutorials/custom-passes-and-routing.md
+      - Extensibility (Vendors & QIRs): extensibility.md
+  - Reference & Operations:
+      - Testing, Benchmarks & TKET2: testing-and-benchmarks.md
+      - Glossary: glossary.md
+      - Troubleshooting: troubleshooting.md

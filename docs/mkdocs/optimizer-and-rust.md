@@ -22,9 +22,12 @@ Analyzed Qernel
    * `succ_preds == [gid]` (no intervening dependency on shared qubits).
 3. Rewires every predecessor of `gid` directly to every successor of `succ_id` before filtering cancelled IDs out.
 
-### `FrozenQubitsPass` & `CircuitCutterPass`
+### `FrozenQubitsPass`, `CircuitCutterPass` & Advanced `deep_optimize=True` Passes
 * **`FrozenQubitsPass(degree_threshold=4, budget=...)`:** Computes each qubit's weighted degree from `refined_qir_edges`, selects up to `budget` qubits strictly exceeding `degree_threshold`, removes all gates touching those qubits, and records `frozen_qubits`.
 * **`CircuitCutterPass(budget=2)`:** Scans `refined_qir_edges` for `weight == 1`, locates the corresponding 2-qubit gate, tags `gate["is_virtual_cut"] = True`, and records `cut_gate_ids` and `num_cuts`. Downstream `partition_cut_qernel()` uses these flags to decompose the circuit into independent connected-component sub-Qernels.
+* **`OneQubitFusionPass` (`qos_engine/optimizer/advanced_passes.py`):** Contracts arbitrary adjacent runs of 1-qubit gates (`H, X, Y, Z, S, T, RX, RY, RZ`) on each wire into minimal $SU(2)$ ZYZ Euler sequences (`RZ -> RY -> RZ`). Activated automatically with `QOSEngine().compile(..., deep_optimize=True)`.
+* **`CommutativeCXCancellationPass`:** Eliminates redundant `CX` pairs even when separated by commuting single-qubit gates (`Z, S, SDG, T, TDG, RZ` on control; `X` on target) or disjoint wires.
+* **`DeadQubitEliminationPass`:** Remaps sparse active qubit allocations down to dense indices `0..k-1` and emits `qubit_compaction_map`. See [Tutorial: Custom Compiler Passes & ZYZ Fusion](tutorials/custom-passes-and-routing.md).
 
 ## 2. Rust `NativeCircuit` Internals (`qos_compiler_core`)
 

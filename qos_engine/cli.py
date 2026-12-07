@@ -22,10 +22,19 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from qos_engine import IBMRuntimeBackend, IonQBackend, QOSEngine, __version__
+from qos_engine import (
+    IBMRuntimeBackend,
+    IonQBackend,
+    QOSEngine,
+    QubitTimelineProfiler,
+    ReadoutMitigator,
+    ZeroNoiseExtrapolator,
+    __version__,
+)
 from qos_engine.cli_docs import list_topics, show_docs
 from qos_engine.cli_scaffold import scaffold_adapter, scaffold_vendor
 from qos_engine.cli_scenarios import (
+    _parse_qasm_to_qc,
     list_scenario_keys,
     run_scenarios,
     show_scenarios,
@@ -427,6 +436,94 @@ def _cmd_serve(listen_addr: str, process_queue: bool) -> None:
     run_server(listen_addr=listen_addr, process_queue=process_queue)
 
 
+def _cmd_cancel(host: str, job_id: str) -> None:
+    channel = grpc.insecure_channel(host)
+    stub = qos_engine_pb2_grpc.QosServiceStub(channel)
+    try:
+        res = stub.CancelJob(qos_engine_pb2.CancelJobRequest(job_id=job_id))
+        color = "green" if res.cancelled else "yellow"
+        console.print(
+            Panel(
+                f"Job ID: [bold]{res.job_id}[/]  |  Cancelled: [{color}]{res.cancelled}[/]  |  "
+                f"Status: [bold]{res.status}[/]",
+                border_style=color,
+                expand=False,
+            )
+        )
+    except grpc.RpcError as exc:
+        err_console.print(f"[bold red]gRPC Error ({exc.code()}):[/] {exc.details()}")
+        sys.exit(1)
+
+
+def _cmd_metrics(host: str, as_json: bool = False) -> None:
+    channel = grpc.insecure_channel(host)
+    stub = qos_engine_pb2_grpc.QosServiceStub(channel)
+    try:
+        m = stub.GetEngineMetrics(qos_engine_pb2.GetEngineMetricsRequest())
+        data = {
+            "pending_count": m.pending_count,
+            "completed_count": m.completed_count,
+            "failed_count": m.failed_count,
+            "cancelled_count": m.cancelled_count,
+            "total_submitted": m.total_submitted,
+            "avg_service_time_s": m.avg_service_time_s,
+        }
+        if as_json:
+            print(json.dumps(data, indent=2))
+            return
+        _banner()
+        tbl = Table(title=f"QOS Kernel Telemetry ({host})", box=box.ROUNDED, border_style="cyan", expand=False)
+        tbl.add_column("Metric", style="bold white")
+        tbl.add_column("Value", justify="right", style="cyan")
+        for k, v in data.items():
+            tbl.add_row(k, f"{v:.4f}" if isinstance(v, float) else str(v))
+        console.print(tbl)
+    except grpc.RpcError as exc:
+        err_console.print(f"[bold red]gRPC Error ({exc.code()}):[/] {exc.details()}")
+        sys.exit(1)
+
+
+def _cmd_profile(qasm_src: str) -> None:
+    _banner()
+    qc = _parse_qasm_to_qc(qasm_src)
+    n = max(qc.num_qubits, 5)
+    ibm = IBMRuntimeBackend.from_backend(
+        GenericBackendV2(num_qubits=n, coupling_map=[[i, i + 1] for i in range(n - 1)], seed=5)
+    )
+    phys = ibm.transpile(qc, optimization_level=2)
+    prof = QubitTimelineProfiler(dd_threshold_ns=200.0).profile(phys, ibm.get_calibration_data())
+
+    tbl = Table(title="Hardware ASAP Timeline Profile", box=box.ROUNDED, border_style="cyan", expand=False)
+    tbl.add_column("Metric", style="bold white")
+    tbl.add_column("Value", style="cyan")
+    tbl.add_row("Critical Path (ns)", f"{prof.critical_path_ns:.1f}")
+    tbl.add_row("Total Active (ns)", f"{prof.total_active_ns:.1f}")
+    tbl.add_row("Parallelism Utilization", f"{prof.parallelism_utilization * 100:.1f}%")
+    tbl.add_row("Scheduled Slots", str(len(prof.slots)))
+    tbl.add_row("Idle Windows", str(len(prof.idle_windows)))
+    tbl.add_row("DD Insertion Hints", str(len(prof.dd_hints)))
+    console.print(tbl)
+
+
+def _cmd_mitigate(qasm_src: str) -> None:
+    _banner()
+    qc = _parse_qasm_to_qc(qasm_src)
+    ionq = IonQBackend(num_qubits=max(qc.num_qubits, 4), executor=lambda p, s: {"0" * qc.num_qubits: s})
+    cal = ionq.get_calibration_data()
+    raw_counts = {"00": 820, "01": 60, "10": 50, "11": 70} if qc.num_qubits >= 2 else {"0": 900, "1": 100}
+    mitigated = ReadoutMitigator().mitigate(raw_counts, cal)
+    folded3 = ZeroNoiseExtrapolator.fold_circuit(qc, scale_factor=3)
+    zne_est = ZeroNoiseExtrapolator.extrapolate([1.0, 3.0, 5.0], [0.88, 0.72, 0.56], order=1)
+
+    tbl = Table(title="Error Mitigation & ZNE Analysis", box=box.ROUNDED, border_style="green", expand=False)
+    tbl.add_column("Method", style="bold white")
+    tbl.add_column("Result", style="green")
+    tbl.add_row("ReadoutMitigator (SPAM)", json.dumps({k: round(v, 4) for k, v in mitigated.items()}))
+    tbl.add_row("ZNE Unitary Fold (lambda=3)", f"original_depth={qc.depth()} -> folded_depth={folded3.depth()}")
+    tbl.add_row("Richardson ZNE (lambda->0)", f"extrapolated_expectation={zne_est:.4f}")
+    console.print(tbl)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> None:
     """Run the qos-cli entry point."""
     epilog = (
@@ -513,6 +610,22 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p_scaf_a.add_argument("--source-type", default="Circuit", help="Source circuit class name")
     p_scaf_a.add_argument("--out-dir", default=".", help="Project root directory")
 
+    p_cancel = subparsers.add_parser("cancel", help="Cancel a pending job on the gRPC server")
+    p_cancel.add_argument("job_id", help="Queued job ID")
+    p_cancel.add_argument("--host", default=None, help="Override gRPC server address")
+
+    p_metrics = subparsers.add_parser("metrics", help="Fetch aggregate scheduler telemetry via gRPC")
+    p_metrics.add_argument("--host", default=None, help="Override gRPC server address")
+    p_metrics.add_argument("--json", action="store_true", dest="as_json", help="Emit raw JSON output")
+
+    p_prof = subparsers.add_parser("profile", help="Profile nanosecond ASAP schedule & DD idle hints")
+    p_prof.add_argument("--circuit", default=None, help="Path to OpenQASM file")
+    p_prof.add_argument("--qasm", default=None, help="Inline OpenQASM string")
+
+    p_mit = subparsers.add_parser("mitigate", help="Demonstrate SPAM readout mitigation & ZNE folding")
+    p_mit.add_argument("--circuit", default=None, help="Path to OpenQASM file")
+    p_mit.add_argument("--qasm", default=None, help="Inline OpenQASM string")
+
     args = parser.parse_args(argv)
     host = getattr(args, "host", None) or "127.0.0.1:50051"
     sample_qasm = 'OPENQASM 3.0; include "stdgates.inc"; qubit[4] q; h q[0]; cx q[0], q[3]; cx q[1], q[2];'
@@ -576,6 +689,16 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         except (ValueError, FileExistsError) as exc:
             err_console.print(f"[bold red]Scaffold error:[/] {exc}")
             sys.exit(1)
+    elif args.action == "cancel":
+        _cmd_cancel(host, args.job_id)
+    elif args.action == "metrics":
+        _cmd_metrics(host, args.as_json)
+    elif args.action == "profile":
+        src = args.qasm or (_read_qasm(args.circuit) if args.circuit else sample_qasm)
+        _cmd_profile(src)
+    elif args.action == "mitigate":
+        src = args.qasm or (_read_qasm(args.circuit) if args.circuit else sample_qasm)
+        _cmd_mitigate(src)
 
 
 __all__ = ["main"]

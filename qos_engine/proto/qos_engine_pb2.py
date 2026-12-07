@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n!qos_engine/proto/qos_engine.proto\x12\nqos_engine\"+\n\x14SubmitCircuitRequest\x12\x13\n\x0bqasm_string\x18\x01 \x01(\t\"7\n\x15SubmitCircuitResponse\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x0e\n\x06status\x18\x02 \x01(\t\"\x17\n\x15GetQueueStatusRequest\"A\n\tJobStatus\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x0e\n\x06status\x18\x02 \x01(\t\x12\x14\n\x0c\x61rrival_time\x18\x03 \x01(\x01\"t\n\x16GetQueueStatusResponse\x12+\n\x0cpending_jobs\x18\x01 \x03(\x0b\x32\x15.qos_engine.JobStatus\x12-\n\x0e\x63ompleted_jobs\x18\x02 \x03(\x0b\x32\x15.qos_engine.JobStatus2\xbf\x01\n\nQosService\x12V\n\rSubmitCircuit\x12 .qos_engine.SubmitCircuitRequest\x1a!.qos_engine.SubmitCircuitResponse\"\x00\x12Y\n\x0eGetQueueStatus\x12!.qos_engine.GetQueueStatusRequest\x1a\".qos_engine.GetQueueStatusResponse\"\x00\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n!qos_engine/proto/qos_engine.proto\x12\nqos_engine\"+\n\x14SubmitCircuitRequest\x12\x13\n\x0bqasm_string\x18\x01 \x01(\t\"7\n\x15SubmitCircuitResponse\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x0e\n\x06status\x18\x02 \x01(\t\"\x17\n\x15GetQueueStatusRequest\"A\n\tJobStatus\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x0e\n\x06status\x18\x02 \x01(\t\x12\x14\n\x0c\x61rrival_time\x18\x03 \x01(\x01\"t\n\x16GetQueueStatusResponse\x12+\n\x0cpending_jobs\x18\x01 \x03(\x0b\x32\x15.qos_engine.JobStatus\x12-\n\x0e\x63ompleted_jobs\x18\x02 \x03(\x0b\x32\x15.qos_engine.JobStatus\"\"\n\x10\x43\x61ncelJobRequest\x12\x0e\n\x06job_id\x18\x01 \x01(\t\"F\n\x11\x43\x61ncelJobResponse\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x11\n\tcancelled\x18\x02 \x01(\x08\x12\x0e\n\x06status\x18\x03 \x01(\t\"\x19\n\x17GetEngineMetricsRequest\"\xae\x01\n\x18GetEngineMetricsResponse\x12\x15\n\rpending_count\x18\x01 \x01(\x05\x12\x17\n\x0f\x63ompleted_count\x18\x02 \x01(\x05\x12\x14\n\x0c\x66\x61iled_count\x18\x03 \x01(\x05\x12\x17\n\x0f\x63\x61ncelled_count\x18\x04 \x01(\x05\x12\x17\n\x0ftotal_submitted\x18\x05 \x01(\x05\x12\x1a\n\x12\x61vg_service_time_s\x18\x06 \x01(\x01\x32\xec\x02\n\nQosService\x12V\n\rSubmitCircuit\x12 .qos_engine.SubmitCircuitRequest\x1a!.qos_engine.SubmitCircuitResponse\"\x00\x12Y\n\x0eGetQueueStatus\x12!.qos_engine.GetQueueStatusRequest\x1a\".qos_engine.GetQueueStatusResponse\"\x00\x12J\n\tCancelJob\x12\x1c.qos_engine.CancelJobRequest\x1a\x1d.qos_engine.CancelJobResponse\"\x00\x12_\n\x10GetEngineMetrics\x12#.qos_engine.GetEngineMetricsRequest\x1a$.qos_engine.GetEngineMetricsResponse\"\x00\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -41,6 +41,14 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_JOBSTATUS']._serialized_end=241
   _globals['_GETQUEUESTATUSRESPONSE']._serialized_start=243
   _globals['_GETQUEUESTATUSRESPONSE']._serialized_end=359
-  _globals['_QOSSERVICE']._serialized_start=362
-  _globals['_QOSSERVICE']._serialized_end=553
+  _globals['_CANCELJOBREQUEST']._serialized_start=361
+  _globals['_CANCELJOBREQUEST']._serialized_end=395
+  _globals['_CANCELJOBRESPONSE']._serialized_start=397
+  _globals['_CANCELJOBRESPONSE']._serialized_end=467
+  _globals['_GETENGINEMETRICSREQUEST']._serialized_start=469
+  _globals['_GETENGINEMETRICSREQUEST']._serialized_end=494
+  _globals['_GETENGINEMETRICSRESPONSE']._serialized_start=497
+  _globals['_GETENGINEMETRICSRESPONSE']._serialized_end=671
+  _globals['_QOSSERVICE']._serialized_start=674
+  _globals['_QOSSERVICE']._serialized_end=1038
 # @@protoc_insertion_point(module_scope)

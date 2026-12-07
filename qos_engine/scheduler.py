@@ -41,6 +41,8 @@ class HRRNScheduler:
         self._qasm_adapter = OpenQASMAdapter(strict_qasm3=False)
         self._analyzer = Analyzer()
         self._running = False
+        self.total_submitted: int = 0
+        self.cancelled_count: int = 0
 
     async def submit(self, job_id: str, qasm_str: str) -> Job:
         """Parse, profile, and enqueue a circuit under the HRRN lock."""
@@ -66,6 +68,7 @@ class HRRNScheduler:
         )
         async with self._lock:
             self.queue.append(job)
+            self.total_submitted += 1
         return job
 
     @staticmethod
@@ -133,6 +136,42 @@ class HRRNScheduler:
 
         mp = MultiProgrammer(topology, compat_threshold=compat_threshold)
         return mp.bundle(descriptors)
+
+    async def cancel_job(self, job_id: str) -> tuple[bool, str]:
+        """Cancel a pending job if still queued; returns ``(cancelled, status)``."""
+        async with self._lock:
+            for idx, job in enumerate(self.queue):
+                if job.id == job_id:
+                    job.status = "CANCELLED"
+                    self.queue.pop(idx)
+                    self.completed.append(job)
+                    self.cancelled_count += 1
+                    return True, "CANCELLED"
+            for job in self.completed:
+                if job.id == job_id:
+                    return False, job.status
+        return False, "NOT_FOUND"
+
+    async def get_metrics(self) -> Dict[str, Any]:
+        """Return consistent aggregate queue & throughput counters."""
+        async with self._lock:
+            pending = len(self.queue)
+            completed_ok = sum(1 for j in self.completed if j.status == "COMPLETED")
+            failed = sum(1 for j in self.completed if j.status == "FAILED")
+            all_jobs = self.queue + self.completed
+            avg_service = (
+                sum(j.service_time for j in all_jobs) / len(all_jobs)
+                if all_jobs
+                else 0.0
+            )
+            return {
+                "pending_count": pending,
+                "completed_count": completed_ok,
+                "failed_count": failed,
+                "cancelled_count": self.cancelled_count,
+                "total_submitted": self.total_submitted,
+                "avg_service_time_s": avg_service,
+            }
 
     def stop(self) -> None:
         """Stop the background scheduling loop."""

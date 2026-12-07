@@ -53,9 +53,10 @@ Every frontend adapter outputs a vendor-neutral dictionary. Downstream passes mu
 2. `_is_qasm3()` routes `OPENQASM 3*` to `qiskit.qasm3.loads()` (powered by `qiskit-qasm3-import`) and OpenQASM 2.0 to `qiskit.qasm2.loads()`. When `strict_qasm3=False` and `qasm3` is unavailable, it logs a warning and falls back to QASM 2.
 3. Immediately hands the parsed `QuantumCircuit` to `QiskitAdapter.convert()` so no Qiskit AST escapes the frontend.
 
-### `QiskitAdapter`, `PennyLaneAdapter`, and `CirqAdapter`
+### `QiskitAdapter`, `PennyLaneAdapter`, `CirqAdapter`, and `QuilAdapter`
 * **`QiskitAdapter`:** Converts via `circuit_to_dag()`, iterates `dag.topological_op_nodes()`, splits control/target wires (`CX`/`CY`/`CZ` -> 1 control; `CCX` -> 2 controls; all others -> target list), and builds minimal per-qubit dependency chains (`last_gate_by_qubit`).
 * **`PennyLaneAdapter` & `CirqAdapter`:** Lazily import optional SDKs at construction time (`is_available()`), map wire labels or `cirq.Qid` objects into dense `0..n-1` indices, extract rotation angles (`op.parameters` or `gate.rads` / `gate.exponent`), and construct per-qubit wire edges.
+* **`QuilAdapter` (`qos_engine/frontend/adapters/quil_adapter.py`):** Zero-dependency Rigetti Quil parser supporting `PRAGMA`/`DECLARE`, symbolic `pi` rotation angles (`RX(pi/2)`, `RZ(0.25)`), multi-qubit control gates (`CNOT`, `CZ`, `CCNOT`, `SWAP`), `MEASURE`, and `RESET` into canonical Qernel dicts.
 
 ## 3. Frontend `Analyzer` Algorithms (`qos_engine/frontend/analyzer.py`)
 

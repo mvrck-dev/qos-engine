@@ -18,8 +18,12 @@
 | `qos-cli serve` | Start the async gRPC kernel daemon + HRRN scheduler worker loop | `--listen ADDR`, `--no-worker` |
 | `qos-cli submit` | Submit an OpenQASM 2.0/3.0 file to the running gRPC server | `--circuit FILE`, `--host ADDR` |
 | `qos-cli queue` | Inspect pending and completed jobs | `--host ADDR`, `--json` |
+| `qos-cli cancel` | Cancel a pending job in the gRPC scheduler queue | `JOB_ID`, `--host ADDR` |
+| `qos-cli metrics` | Inspect live gRPC scheduler throughput & counts | `--host ADDR`, `--json` |
 | `qos-cli top` | Auto-refreshing `htop`-style live gRPC queue monitor | `--host ADDR`, `--interval SEC`, `--once` |
 | `qos-cli compile` | Compile a QASM file locally and display Qernel profile | `--circuit FILE`, `--budget N`, `--partition`, `--json` |
+| `qos-cli profile` | Run ASAP nanosecond timeline & DD window analysis | `--circuit FILE`, `--qasm TEXT` |
+| `qos-cli mitigate` | Run SPAM confusion inversion & ZNE noise folding | `--circuit FILE`, `--qasm TEXT` |
 | `qos-cli benchmark` | Benchmark 5q linear routing swaps + FCFS vs. HRRN wait times | `--jobs N`, `--json` |
 
 ## Interactive Testing & Exploration Workflows

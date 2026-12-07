@@ -23,6 +23,11 @@ The HAL (`qos_engine/virtualizer/hal.py`) enforces strict vendor isolation and p
 * **Topology:** Exposes `CouplingMap.fully_connected(num_qubits)` (`get_connectivity_type() == "all-to-all"`), compiling circuits with **0 inserted routing SWAPs**.
 * **Contract:** Requires an explicit `executor` callable or `IONQ_API_KEY` environment variable, raising `RuntimeError` otherwise.
 
+### `BraketBackend` (`qos_engine/virtualizer/backends/braket_backend.py`)
+* **Topology:** Configurable `"grid"`, `"linear"`, or `"all-to-all"` coupling graphs targeting AWS Braket Rigetti, IQM, or IonQ devices.
+* **OpenQASM 3.0 Serialization:** `BraketBackend.to_braket_qasm3(physical_circuit)` exports standard AWS Braket QASM 3.0 (`qubit[N] q;`, parameterized rotations, and `c[k] = measure q[i];`).
+* **Contract:** Requires an explicit `executor` callable, SDK `client`, or `BRAKET_DEVICE_ARN` / `device_arn`.
+
 ### `TopologyRouter` & `BackendRegistry`
 * **`TopologyRouter(backend)`:** Explicitly rejects `backend=None` (`ValueError`) and backends lacking `.target`, guaranteeing tests and production workloads never silently fall back to hidden mock providers.
 * **`BackendRegistry`:** Thread-safe/case-insensitive lookup map for concrete `QuantumBackend` instances (`register`, `register_many`, `get`, `names`, `remove`).

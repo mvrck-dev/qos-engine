@@ -20,6 +20,7 @@ from .frontend.adapters.openqasm_adapter import OpenQASMAdapter
 from .frontend.adapters.qiskit_adapter import QiskitAdapter
 from .frontend.analyzer import Analyzer
 from .ir.native import to_native_qernel
+from .optimizer.advanced_passes import CommutativeCXCancellationPass, OneQubitFusionPass
 from .optimizer.passes import OptimizerPipeline
 from .runtime.estimator import Estimator
 from .runtime.knitter import partition_cut_qernel
@@ -58,9 +59,18 @@ class QOSEngine:
         self.analyzer = Analyzer()
         self.estimator = Estimator()
 
-    def _finalize_qernel(self, raw: Dict[str, Any], optimization_budget: int) -> Dict[str, Any]:
+    def _finalize_qernel(
+        self,
+        raw: Dict[str, Any],
+        optimization_budget: int,
+        deep_optimize: bool = False,
+    ) -> Dict[str, Any]:
         analyzed = self.analyzer.analyze(raw)
-        result = OptimizerPipeline(optimization_budget=optimization_budget).run(analyzed)
+        pipeline = OptimizerPipeline(optimization_budget=optimization_budget)
+        if deep_optimize:
+            pipeline.add_pass(CommutativeCXCancellationPass(), index=1)
+            pipeline.add_pass(OneQubitFusionPass(), index=2)
+        result = pipeline.run(analyzed)
         result.setdefault("id", "qernel")
 
         native = to_native_qernel(result)
@@ -74,6 +84,7 @@ class QOSEngine:
         self,
         qasm: str,
         optimization_budget: int = 2,
+        deep_optimize: bool = False,
     ) -> Dict[str, Any]:
         """Parse, analyze, and optimize OpenQASM 2 or QASM 3 text."""
         try:
@@ -81,12 +92,13 @@ class QOSEngine:
         except (TypeError, ValueError):
             circuit = QuantumCircuit.from_qasm_str(qasm)
             raw = QiskitAdapter().convert(circuit)
-        return self._finalize_qernel(raw, optimization_budget)
+        return self._finalize_qernel(raw, optimization_budget, deep_optimize=deep_optimize)
 
     def compile_circuit(
         self,
         circuit: QuantumCircuit,
         optimization_budget: int = 2,
+        deep_optimize: bool = False,
     ) -> Dict[str, Any]:
         """Compile an existing Qiskit circuit through the canonical pipeline."""
         if not isinstance(circuit, QuantumCircuit):
@@ -94,7 +106,7 @@ class QOSEngine:
                 f"compile_circuit expects QuantumCircuit, got {type(circuit).__name__}."
             )
         raw = QiskitAdapter().convert(circuit)
-        return self._finalize_qernel(raw, optimization_budget)
+        return self._finalize_qernel(raw, optimization_budget, deep_optimize=deep_optimize)
 
     def compile_and_partition(
         self,
@@ -187,6 +199,27 @@ class QosServiceServicer(qos_engine_pb2_grpc.QosServiceServicer):
         return qos_engine_pb2.GetQueueStatusResponse(
             pending_jobs=pending,
             completed_jobs=completed,
+        )
+
+    async def CancelJob(self, request, context):
+        """Cancel a queued job by ID if it has not started running."""
+        cancelled, status = await self.scheduler.cancel_job(request.job_id)
+        return qos_engine_pb2.CancelJobResponse(
+            job_id=request.job_id,
+            cancelled=cancelled,
+            status=status,
+        )
+
+    async def GetEngineMetrics(self, request, context):
+        """Return aggregate scheduler and queue metrics."""
+        m = await self.scheduler.get_metrics()
+        return qos_engine_pb2.GetEngineMetricsResponse(
+            pending_count=int(m["pending_count"]),
+            completed_count=int(m["completed_count"]),
+            failed_count=int(m["failed_count"]),
+            cancelled_count=int(m["cancelled_count"]),
+            total_submitted=int(m["total_submitted"]),
+            avg_service_time_s=float(m["avg_service_time_s"]),
         )
 
 
