@@ -22,8 +22,11 @@ $$
 * `_estimate_execution_time()` runs memoized longest-path DP over `qir_dag` durations when present, falling back to gate-count summation.
 * **Policies:**
   * `HRRNPolicy`: $\max_j \frac{(t_{\text{now}} - t_{\text{arrival}, j}) + S_j}{S_j}$, preventing starvation of deep circuits.
-  * `FormulaPolicy(c=0.5, beta=0.5)`: Anchors $ref$ to the oldest queued job and scores every candidate relative to $ref$:
-    $$\text{Score} = c \cdot \frac{f_2 - f_1}{f_1} - (1 - c) \cdot \frac{t_2 - t_1}{t_1} + \beta \cdot \frac{u_2 - u_1}{u_1}$$
+  * `FormulaPolicy(c=0.5, beta=0.5)`: Anchors $\text{ref}$ to the oldest queued job and scores every candidate relative to $\text{ref}$:
+
+    $$
+    \text{Score} = c \cdot \frac{f_2 - f_1}{f_1} - (1 - c) \cdot \frac{t_2 - t_1}{t_1} + \beta \cdot \frac{u_2 - u_1}{u_1}
+    $$
 
 ### `HRRNScheduler` (`qos_engine/scheduler.py`)
 Powers `QosServiceServicer` (gRPC daemon), parsing OpenQASM 2.0/3.0 jobs, computing HRRN priority, running `bundle_jobs(topology)` via `qos_mp_core`, and executing `process_once()` / `run()` asynchronously.

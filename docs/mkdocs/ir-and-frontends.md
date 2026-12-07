@@ -62,7 +62,7 @@ Every frontend adapter outputs a vendor-neutral dictionary. Downstream passes mu
 | Pass | Algorithm & Implementation Logic | Complexity |
 | :--- | :--- | :--- |
 | **`HotspotGatePass`** | Counts `degree(v) = in_degree(v) + out_degree(v)` over `dependencies`; flags `gate_id` where `degree(v) > threshold` (default `3`). | $O(V + E)$ |
-| **`EntanglementRatioPass`** | Filters out `{"MEASURE", "RESET", "BARRIER", "UNKNOWN"}` from numerator and denominator; computes $\text{ER} = \frac{|\text{2Q unitary gates}|}{|\text{unitary gates}|} \in [0, 1]$. | $O(V)$ |
+| **`EntanglementRatioPass`** | Filters out `{"MEASURE", "RESET", "BARRIER", "UNKNOWN"}` from numerator and denominator; computes $\text{ER} = \frac{\lvert\text{2Q unitary gates}\rvert}{\lvert\text{unitary gates}\rvert} \in [0, 1]$. | $O(V)$ |
 | **`CriticalPathPass`** | Runs **Kahn's topological BFS longest-path DP**: initializes `dp[v] = 1`, relaxes `dp[succ] = max(dp[succ], dp[node] + 1)` as zero-in-degree frontiers pop. | $O(V + E)$ |
 | **`RefinedQIRPass`** | Builds undirected weighted graph `"qi,qj"` ($q_i < q_j$). For 3-qubit gates (`CCX`), emits all $\binom{3}{2} = 3$ qubit-pair edges. | $O(V)$ |
 
