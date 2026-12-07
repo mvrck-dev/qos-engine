@@ -4,10 +4,10 @@
 
 ## Architecture
 
-1. **Frontend (`qos_engine.frontend`)**: Translates OpenQASM 2.0/3.0, Qiskit `QuantumCircuit`, and PennyLane `QuantumTape` into a vendor-neutral Qernel IR, computing DAG dependencies, critical path depth, entanglement ratio, hotspot gates, and the `RefinedQIR` qubit-interaction graph.
-2. **Middle-End Optimizer (`qos_engine.optimizer`)**: Applies inverse cancellation, Rust/PyO3 peephole passes (`remove_barriers`, `cancel_adjacent_inverse_pairs`, `merge_rz`), hotspot qubit freezing, and circuit cutting.
-3. **Virtualizer & HAL (`qos_engine.virtualizer`)**: Enforces an explicit real-hardware boundary (`QuantumBackend`, `CouplingMap`, `CalibrationData`, `PhysicalCircuit`) with `IBMRuntimeBackend` and `TopologyRouter`.
-4. **Runtime Kernel (`qos_engine.runtime` & `qos_engine.scheduler`)**: Analytic fidelity estimation (`Estimator`), async `HRRNPolicy` / `FormulaPolicy` scheduling, C++17 spatial multiprogramming (`qos_mp_core`), and Map-Reduce result recombination (`Knitter`).
+1. **Frontend (`qos_engine.frontend`)**: Translates OpenQASM 2.0/3.0, Qiskit `QuantumCircuit`, PennyLane `QuantumTape`, and Cirq `Circuit` into a vendor-neutral Qernel IR, computing DAG dependencies, critical path depth, entanglement ratio, hotspot gates, and the `RefinedQIR` qubit-interaction graph.
+2. **Middle-End Optimizer (`qos_engine.optimizer`)**: Applies DAG inverse cancellation, wire-commuting Rust/PyO3 peephole passes (`remove_barriers`, `cancel_adjacent_inverse_pairs`, `merge_rz`, `route_lookahead`), hotspot qubit freezing, and virtual circuit cutting (`partition_cut_qernel`).
+3. **Virtualizer & HAL (`qos_engine.virtualizer`)**: Enforces an explicit real-hardware boundary (`QuantumBackend`, `CouplingMap`, `CalibrationData`, `PhysicalCircuit`) with `IBMRuntimeBackend`, `IonQBackend` (all-to-all trapped-ion), and `TopologyRouter`.
+4. **Runtime Kernel (`qos_engine.runtime` & `qos_engine.scheduler`)**: Analytic fidelity estimation (`Estimator`), async `HRRNPolicy` / `FormulaPolicy` scheduling, C++17 spatial multiprogramming (`qos_mp_core` via `bundle_jobs()`), and Map-Reduce result recombination (`Knitter`).
 5. **Control Plane (`qos_engine.main`, `qos_engine.cli`)**: High-performance `asyncio` gRPC daemon (`SubmitCircuit`, `GetQueueStatus`) paired with the `qos-cli` client.
 
 ## Native Acceleration Stack
@@ -34,17 +34,26 @@ qos-cli serve --listen [::]:50051
 In another terminal, compile locally, submit circuits, inspect the queue, or run benchmarks:
 
 ```bash
+# Built-in interactive reference manual right in your terminal
+qos-cli docs
+qos-cli docs optimizer
+qos-cli docs --all
+
+# Live interactive operational walkthrough across all Quantum OS layers
+qos-cli live --jobs 10
+
 # Environment & C++/Rust native core diagnostics
 qos-cli doctor
 
-# Local compilation & Qernel profiling (add --json for machine-readable output)
-qos-cli compile --circuit path/to/circuit.qasm --budget 2
+# Local compilation & Qernel profiling (add --partition or --json)
+qos-cli compile --circuit path/to/circuit.qasm --budget 2 --partition
 
 # Submit OpenQASM 2.0 / 3.0 job to the gRPC HRRN queue
 qos-cli submit --circuit path/to/circuit.qasm --host 127.0.0.1:50051
 
-# Inspect pending and completed jobs
+# Inspect pending and completed jobs, or watch live like htop
 qos-cli queue --host 127.0.0.1:50051
+qos-cli top --host 127.0.0.1:50051
 
 # Run routing overhead + HRRN vs. FCFS comparative benchmark
 qos-cli benchmark --jobs 50

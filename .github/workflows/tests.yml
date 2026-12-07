@@ -31,4 +31,4 @@ jobs:
           mypy qos_engine
       - name: Run test suite with coverage
         run: |
-          python -m pytest -q tests --cov=qos_engine --cov-fail-under=80
+          python -m pytest -q tests --cov=qos_engine --cov-fail-under=85

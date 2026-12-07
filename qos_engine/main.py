@@ -10,7 +10,7 @@ import uuid
 import grpc
 from grpc import aio
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from qos_engine.scheduler import HRRNScheduler
 from qos_engine.proto import qos_engine_pb2, qos_engine_pb2_grpc
@@ -19,8 +19,10 @@ from qiskit import QuantumCircuit
 from .frontend.adapters.openqasm_adapter import OpenQASMAdapter
 from .frontend.adapters.qiskit_adapter import QiskitAdapter
 from .frontend.analyzer import Analyzer
+from .ir.native import to_native_qernel
 from .optimizer.passes import OptimizerPipeline
 from .runtime.estimator import Estimator
+from .runtime.knitter import partition_cut_qernel
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +58,18 @@ class QOSEngine:
         self.analyzer = Analyzer()
         self.estimator = Estimator()
 
+    def _finalize_qernel(self, raw: Dict[str, Any], optimization_budget: int) -> Dict[str, Any]:
+        analyzed = self.analyzer.analyze(raw)
+        result = OptimizerPipeline(optimization_budget=optimization_budget).run(analyzed)
+        result.setdefault("id", "qernel")
+
+        native = to_native_qernel(result)
+        if native is not None:
+            result["native_qir_depth"] = native.static_properties.depth
+            result["native_non_local_gate_count"] = native.static_properties.non_local_gate_count
+            result["native_cut_candidates"] = native.refined_qir.get_cut_candidates()
+        return result
+
     def compile(
         self,
         qasm: str,
@@ -67,11 +81,7 @@ class QOSEngine:
         except (TypeError, ValueError):
             circuit = QuantumCircuit.from_qasm_str(qasm)
             raw = QiskitAdapter().convert(circuit)
-
-        analyzed = self.analyzer.analyze(raw)
-        result = OptimizerPipeline(optimization_budget=optimization_budget).run(analyzed)
-        result.setdefault("id", "qernel")
-        return result
+        return self._finalize_qernel(raw, optimization_budget)
 
     def compile_circuit(
         self,
@@ -84,10 +94,16 @@ class QOSEngine:
                 f"compile_circuit expects QuantumCircuit, got {type(circuit).__name__}."
             )
         raw = QiskitAdapter().convert(circuit)
-        analyzed = self.analyzer.analyze(raw)
-        result = OptimizerPipeline(optimization_budget=optimization_budget).run(analyzed)
-        result.setdefault("id", "qernel")
-        return result
+        return self._finalize_qernel(raw, optimization_budget)
+
+    def compile_and_partition(
+        self,
+        qasm: str,
+        optimization_budget: int = 2,
+    ) -> List[Dict[str, Any]]:
+        """Compile QASM and partition into sub-Qernels across any virtual cuts."""
+        qernel = self.compile(qasm, optimization_budget=optimization_budget)
+        return partition_cut_qernel(qernel)
 
     def execute(
         self,

@@ -99,9 +99,20 @@ impl NativeCircuit {
             let mut i = 0usize;
             while i + 1 < self.gates.len() {
                 let left = &self.gates[i];
-                let right = &self.gates[i + 1];
-                if left.qubits == right.qubits && gates_cancel(left, right) {
-                    self.gates.drain(i..=i + 1);
+                let mut matched_j: Option<usize> = None;
+                for j in (i + 1)..self.gates.len() {
+                    let right = &self.gates[j];
+                    if left.qubits == right.qubits && gates_cancel(left, right) {
+                        matched_j = Some(j);
+                        break;
+                    }
+                    if shares_qubit(&left.qubits, &right.qubits) {
+                        break;
+                    }
+                }
+                if let Some(j) = matched_j {
+                    self.gates.remove(j);
+                    self.gates.remove(i);
                     removed += 2;
                     changed = true;
                     break;
@@ -115,20 +126,140 @@ impl NativeCircuit {
     fn merge_rz(&mut self) -> usize {
         let mut merged = 0usize;
         let mut i = 0usize;
-        while i + 1 < self.gates.len() {
-            let left = &self.gates[i];
-            let right = &self.gates[i + 1];
-            if left.name == "rz" && right.name == "rz" && left.qubits == right.qubits {
-                let angle = left.params.first().copied().unwrap_or(0.0)
-                    + right.params.first().copied().unwrap_or(0.0);
-                self.gates[i].params = vec![angle];
-                self.gates.remove(i + 1);
+        while i < self.gates.len() {
+            if self.gates[i].name != "rz" {
+                i += 1;
+                continue;
+            }
+            let mut matched_j: Option<usize> = None;
+            for j in (i + 1)..self.gates.len() {
+                let right = &self.gates[j];
+                if right.name == "rz" && self.gates[i].qubits == right.qubits {
+                    matched_j = Some(j);
+                    break;
+                }
+                if shares_qubit(&self.gates[i].qubits, &right.qubits) {
+                    break;
+                }
+            }
+            if let Some(j) = matched_j {
+                let a = self.gates[i].params.first().copied().unwrap_or(0.0);
+                let b = self.gates[j].params.first().copied().unwrap_or(0.0);
+                self.gates[i].params = vec![a + b];
+                self.gates.remove(j);
                 merged += 1;
                 continue;
             }
             i += 1;
         }
         merged
+    }
+
+    #[pyo3(signature = (coupling_edges, lookahead_depth=5))]
+    fn route_lookahead(
+        &mut self,
+        coupling_edges: Vec<(usize, usize)>,
+        lookahead_depth: usize,
+    ) -> PyResult<usize> {
+        let adjacency = build_adjacency(self.num_qubits, &coupling_edges)?;
+        let dist = all_pairs_distances(&adjacency);
+        let mut routed = Vec::new();
+        let mut swap_count = 0usize;
+        let mut layout: Vec<usize> = (0..self.num_qubits).collect();
+
+        for (idx, gate) in self.gates.iter().enumerate() {
+            if gate.qubits.len() < 2 {
+                let mut routed_gate = gate.clone();
+                routed_gate.qubits = gate.qubits.iter().map(|q| layout[*q]).collect();
+                routed.push(routed_gate);
+                continue;
+            }
+
+            let mut p0 = layout[gate.qubits[0]];
+            let mut p1 = layout[gate.qubits[1]];
+            if dist[p0][p1] == usize::MAX {
+                return Err(pyo3::exceptions::PyRuntimeError::new_err(
+                    "no connected route for two-qubit gate",
+                ));
+            }
+
+            let mut safety = 0usize;
+            while !adjacency[p0].contains(&p1) {
+                safety += 1;
+                if safety > self.num_qubits * self.num_qubits {
+                    return Err(pyo3::exceptions::PyRuntimeError::new_err(
+                        "lookahead router exceeded maximum swap budget",
+                    ));
+                }
+
+                let mut best_swap: Option<(usize, usize)> = None;
+                let mut best_score = f64::INFINITY;
+                let curr_dist = dist[p0][p1];
+
+                // Consider swaps adjacent to p0 or p1 that strictly reduce curr_dist
+                let mut candidates: Vec<(usize, usize)> = Vec::new();
+                for &nbr in &adjacency[p0] {
+                    candidates.push((p0, nbr));
+                }
+                for &nbr in &adjacency[p1] {
+                    candidates.push((p1, nbr));
+                }
+
+                for (a, b) in candidates {
+                    let mut sim_layout = layout.clone();
+                    swap_layout(&mut sim_layout, a, b);
+                    let np0 = sim_layout[gate.qubits[0]];
+                    let np1 = sim_layout[gate.qubits[1]];
+                    let nd = dist[np0][np1];
+                    if nd >= curr_dist {
+                        continue;
+                    }
+                    let mut score = nd as f64;
+                    let mut weight = 0.5f64;
+                    let mut seen_future = 0usize;
+                    for future in self.gates.iter().skip(idx + 1) {
+                        if future.qubits.len() < 2 {
+                            continue;
+                        }
+                        let fd = dist[sim_layout[future.qubits[0]]][sim_layout[future.qubits[1]]];
+                        if fd < usize::MAX {
+                            score += weight * (fd as f64);
+                        }
+                        weight *= 0.6;
+                        seen_future += 1;
+                        if seen_future >= lookahead_depth {
+                            break;
+                        }
+                    }
+                    if score < best_score {
+                        best_score = score;
+                        best_swap = Some((a, b));
+                    }
+                }
+
+                let (sa, sb) = best_swap.ok_or_else(|| {
+                    pyo3::exceptions::PyRuntimeError::new_err(
+                        "no connected route for two-qubit gate",
+                    )
+                })?;
+                routed.push(Gate {
+                    name: "swap".to_string(),
+                    qubits: vec![sa, sb],
+                    params: Vec::new(),
+                });
+                swap_count += 1;
+                swap_layout(&mut layout, sa, sb);
+                p0 = layout[gate.qubits[0]];
+                p1 = layout[gate.qubits[1]];
+            }
+
+            let mut routed_gate = gate.clone();
+            routed_gate.qubits = gate.qubits.iter().map(|q| layout[*q]).collect();
+            routed.push(routed_gate);
+        }
+
+        self.gates = routed;
+        Ok(swap_count)
     }
 
     fn route_linear(&mut self, coupling_edges: Vec<(usize, usize)>) -> PyResult<usize> {
@@ -204,6 +335,48 @@ impl NativeCircuit {
     }
 }
 
+fn shares_qubit(a: &[usize], b: &[usize]) -> bool {
+    a.iter().any(|q| b.contains(q))
+}
+
+fn build_adjacency(num_qubits: usize, coupling_edges: &[(usize, usize)]) -> PyResult<Vec<Vec<usize>>> {
+    let mut adjacency = vec![Vec::new(); num_qubits];
+    for &(a, b) in coupling_edges {
+        if a >= num_qubits || b >= num_qubits {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "coupling qubit outside the circuit register",
+            ));
+        }
+        if !adjacency[a].contains(&b) {
+            adjacency[a].push(b);
+        }
+        if !adjacency[b].contains(&a) {
+            adjacency[b].push(a);
+        }
+    }
+    Ok(adjacency)
+}
+
+fn all_pairs_distances(adjacency: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let n = adjacency.len();
+    let mut dist = vec![vec![usize::MAX; n]; n];
+    for start in 0..n {
+        let mut queue = VecDeque::new();
+        dist[start][start] = 0;
+        queue.push_back(start);
+        while let Some(node) = queue.pop_front() {
+            let d = dist[start][node];
+            for &nbr in &adjacency[node] {
+                if dist[start][nbr] == usize::MAX {
+                    dist[start][nbr] = d + 1;
+                    queue.push_back(nbr);
+                }
+            }
+        }
+    }
+    dist
+}
+
 fn gates_cancel(left: &Gate, right: &Gate) -> bool {
     match (left.name.as_str(), right.name.as_str()) {
         ("h", "h")
@@ -213,7 +386,15 @@ fn gates_cancel(left: &Gate, right: &Gate) -> bool {
         | ("cx", "cx")
         | ("cy", "cy")
         | ("cz", "cz")
-        | ("swap", "swap") => true,
+        | ("swap", "swap")
+        | ("s", "sdg")
+        | ("sdg", "s")
+        | ("s", "s_dg")
+        | ("s_dg", "s")
+        | ("t", "tdg")
+        | ("tdg", "t")
+        | ("t", "t_dg")
+        | ("t_dg", "t") => true,
         ("rx", "rx") | ("ry", "ry") | ("rz", "rz") => {
             let a = left.params.first().copied().unwrap_or(0.0);
             let b = right.params.first().copied().unwrap_or(0.0);

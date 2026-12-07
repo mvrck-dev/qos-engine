@@ -12,7 +12,14 @@ from grpc import aio
 from qiskit import QuantumCircuit
 from qiskit.providers.fake_provider import GenericBackendV2
 
-from qos_engine import CompilationResult, IBMRuntimeBackend, QOSEngine, SemanticVerificationError, verify_small_circuits_equivalent
+from qos_engine import (
+    CompilationResult,
+    IBMRuntimeBackend,
+    IonQBackend,
+    QOSEngine,
+    SemanticVerificationError,
+    verify_small_circuits_equivalent,
+)
 from qos_engine.cli import main as cli_main
 from qos_engine.main import QosServiceServicer
 from qos_engine.proto import qos_engine_pb2, qos_engine_pb2_grpc
@@ -326,25 +333,48 @@ def test_cli_submit_and_queue_against_grpc_server(tmp_path, monkeypatch, capsys)
         with pytest.raises(SystemExit):
             cli_main()
 
-        monkeypatch.setattr(sys, "argv", ["qos-cli", "compile", "--circuit", str(qasm_file), "--json"])
+        monkeypatch.setattr(sys, "argv", ["qos-cli", "queue", "--host", addr, "--json"])
+        cli_main()
+        out_queue_json = capsys.readouterr().out
+        assert '"pending_jobs"' in out_queue_json
+
+        monkeypatch.setattr(sys, "argv", ["qos-cli", "top", "--host", addr, "--once"])
+        cli_main()
+        out_top = capsys.readouterr().out
+        assert "QOS Live Monitor" in out_top
+
+        monkeypatch.setattr(sys, "argv", ["qos-cli", "compile", "--circuit", str(qasm_file), "--partition", "--json"])
         cli_main()
         out_compile_json = capsys.readouterr().out
         assert '"num_qubits": 2' in out_compile_json
+        assert '"partitions"' in out_compile_json
 
         monkeypatch.setattr(sys, "argv", ["qos-cli", "compile", "--circuit", str(qasm_file)])
         cli_main()
         out_compile_rich = capsys.readouterr().out
         assert "Qernel Compilation Profile" in out_compile_rich
 
-        monkeypatch.setattr(sys, "argv", ["qos-cli", "doctor"])
+        monkeypatch.setattr(sys, "argv", ["qos-cli", "doctor", "--ping", addr, "--json"])
         cli_main()
         out_doctor = capsys.readouterr().out
-        assert "QOS Environment & Native Core Diagnostics" in out_doctor
+        assert '"ONLINE"' in out_doctor
+
+        monkeypatch.setattr(sys, "argv", ["qos-cli", "docs"])
+        cli_main()
+        assert "QOS Engine Built-in Reference Topics" in capsys.readouterr().out
+
+        monkeypatch.setattr(sys, "argv", ["qos-cli", "docs", "--all"])
+        cli_main()
+        assert "Runtime Kernel & Mathematical Models" in capsys.readouterr().out
+
+        monkeypatch.setattr(sys, "argv", ["qos-cli", "live", "--jobs", "3"])
+        cli_main()
+        assert "Live gRPC Batch Complete:" in capsys.readouterr().out
 
         monkeypatch.setattr(sys, "argv", ["qos-cli", "benchmark", "--jobs", "20"])
         cli_main()
         out_bench = capsys.readouterr().out
-        assert "HRRN avg wait=" in out_bench
+        assert "Scheduler Benchmark" in out_bench
     finally:
         stop_evt.set()
         thread.join(timeout=5)
@@ -380,3 +410,77 @@ def test_grpc_servicer_background_worker_processes_queue(tmp_path):
             await server.stop(0)
 
     asyncio.run(_run())
+
+
+def test_ionq_backend_and_multi_vendor_execution():
+    with pytest.raises(RuntimeError, match="explicit executor callable or IONQ_API_KEY"):
+        IonQBackend()
+
+    ionq = IonQBackend(
+        "ionq_aria_test",
+        num_qubits=6,
+        executor=lambda phys, shots: {"00": shots // 2, "11": shots - shots // 2},
+    )
+    assert ionq.get_connectivity_type() == "all-to-all"
+    assert len(ionq.get_calibration_data().readout_errors) == 6
+
+    qasm = 'OPENQASM 2.0; include "qelib1.inc"; qreg q[2]; h q[0]; cx q[0],q[1];'
+    res = QOSEngine(ionq).execute(qasm, shots=100)
+    assert res.physical_circuit.swap_count == 0
+    assert res.metadata["backend"] == "ionq_aria_test"
+    assert res.metadata["counts"] == {"00": 50, "11": 50}
+
+
+def test_cirq_adapter_with_stub_circuit():
+    from qos_engine.frontend.adapters.cirq_adapter import CirqAdapter
+
+    adapter = CirqAdapter()
+    if not adapter.is_available():
+        with pytest.raises(RuntimeError):
+            adapter.convert(None)
+
+    def _op(gate_cls_name: str, qubits: list[str], rads: float | None = None):
+        gate_cls = type(gate_cls_name, (), {})
+        gate_obj = gate_cls()
+        if rads is not None:
+            gate_obj.rads = rads
+        return SimpleNamespace(gate=gate_obj, qubits=qubits)
+
+    fake_circuit = SimpleNamespace(
+        all_qubits=lambda: ["q0", "q1"],
+        all_operations=lambda: [
+            _op("H", ["q0"]),
+            _op("CNOT", ["q0", "q1"]),
+            _op("Rx", ["q1"], rads=0.4),
+            _op("MeasurementGate", ["q0"]),
+        ],
+    )
+    adapter._available = True
+    adapter._cirq = SimpleNamespace()
+    qernel = adapter.convert(fake_circuit)
+    assert qernel["num_qubits"] == 2
+    assert qernel["num_clbits"] == 1
+    assert [g["gate_type"] for g in qernel["gates"]] == ["H", "CX", "RX", "MEASURE"]
+
+
+def test_partition_cut_qernel_and_scheduler_bundling():
+    import qos_mp_core
+    from qos_engine.scheduler import HRRNScheduler
+
+    qasm = 'OPENQASM 2.0; include "qelib1.inc"; qreg q[3]; h q[0]; cx q[0],q[1]; cx q[1],q[2]; h q[2];'
+    parts = QOSEngine().compile_and_partition(qasm, optimization_budget=2)
+    assert len(parts) >= 2
+
+    async def _bundle():
+        sched = HRRNScheduler()
+        await sched.submit("j1", 'OPENQASM 2.0; include "qelib1.inc"; qreg q[2]; h q[0]; cx q[0],q[1];')
+        await sched.submit("j2", 'OPENQASM 2.0; include "qelib1.inc"; qreg q[2]; h q[0]; cx q[0],q[1];')
+        hw = qos_mp_core.HardwareTopology()
+        hw.num_qubits = 5
+        hw.coupling_map = [(0, 1), (1, 2), (2, 3), (3, 4)]
+        hw.readout_errors, hw.gate_errors, hw.t2_times_us = [0.01] * 5, [0.02] * 5, [100.0] * 5
+        hw.backend_name = "linear_5"
+        bundles = sched.bundle_jobs(hw, compat_threshold=0.5)
+        assert any(len(b) == 2 for b in bundles)
+
+    asyncio.run(_bundle())

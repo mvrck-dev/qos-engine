@@ -30,7 +30,7 @@ import itertools
 import logging
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 logger = logging.getLogger(__name__)
 
@@ -372,3 +372,78 @@ class Knitter:
             return {}
         factor = 1.0 / total
         return {k: v * factor for k, v in counts.items() if v > 0.0}
+
+
+def partition_cut_qernel(qernel: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Split a compiled Qernel into independent connected-component sub-Qernels.
+
+    Gates flagged with ``is_virtual_cut=True`` are omitted from the qubit
+    interaction graph so disjoint qubit components become standalone
+    sub-Qernels ready for spatial multiprogramming or ``Knitter.knit()``.
+    """
+    num_qubits = int(qernel.get("num_qubits", 0))
+    if num_qubits <= 0:
+        return []
+
+    gates = [g for g in qernel.get("gates", []) if not g.get("is_virtual_cut")]
+    adj: Dict[int, Set[int]] = {q: set() for q in range(num_qubits)}
+    for gate in gates:
+        involved = list(dict.fromkeys(gate.get("control_qubits", []) + gate.get("target_qubits", [])))
+        for a in involved:
+            for b in involved:
+                if a != b and a in adj and b in adj:
+                    adj[a].add(b)
+                    adj[b].add(a)
+
+    visited: Set[int] = set()
+    components: List[List[int]] = []
+    for q in range(num_qubits):
+        if q in visited:
+            continue
+        stack = [q]
+        comp: List[int] = []
+        visited.add(q)
+        while stack:
+            cur = stack.pop()
+            comp.append(cur)
+            for nbr in adj[cur]:
+                if nbr not in visited:
+                    visited.add(nbr)
+                    stack.append(nbr)
+        components.append(sorted(comp))
+
+    sub_qernels: List[Dict[str, Any]] = []
+    for idx, comp in enumerate(components):
+        comp_set = set(comp)
+        remap = {orig_q: new_q for new_q, orig_q in enumerate(comp)}
+        sub_gates: List[Dict[str, Any]] = []
+        last_on_q: Dict[int, int] = {}
+        deps: List[tuple[int, int]] = []
+        for g in gates:
+            gate_qubits = set(g.get("control_qubits", []) + g.get("target_qubits", []))
+            if not gate_qubits or not gate_qubits.issubset(comp_set):
+                continue
+            gid = len(sub_gates)
+            new_ctrl = [remap[q] for q in g.get("control_qubits", [])]
+            new_tgt = [remap[q] for q in g.get("target_qubits", [])]
+            sub_gates.append({
+                "gate_id": gid,
+                "gate_type": g.get("gate_type", "UNKNOWN"),
+                "target_qubits": new_tgt,
+                "control_qubits": new_ctrl,
+                "params": list(g.get("params", [])),
+            })
+            for lq in new_ctrl + new_tgt:
+                prev = last_on_q.get(lq)
+                if prev is not None:
+                    deps.append((prev, gid))
+                last_on_q[lq] = gid
+        sub_qernels.append({
+            "id": f"{qernel.get('id', 'qernel')}_part_{idx}",
+            "num_qubits": len(comp),
+            "qubit_map": comp,
+            "gates": sub_gates,
+            "dependencies": deps,
+            "cut_index": idx,
+        })
+    return sub_qernels

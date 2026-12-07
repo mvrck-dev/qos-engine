@@ -1,24 +1,31 @@
-"""Rich terminal CLI for QOS Engine (compilation, gRPC queue, daemon, benchmarks, diagnostics)."""
+"""Rich terminal CLI for QOS Engine (compilation, gRPC queue, daemon, live ops, docs)."""
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import importlib
 import json
 import ssl
 import sys
-from typing import Any, Dict, Optional, Sequence
+import time
+from typing import Any, Dict, List, Optional, Sequence
 
 import grpc
+from grpc import aio
+from qiskit.providers.fake_provider import GenericBackendV2
 from rich import box
 from rich.console import Console
+from rich.live import Live
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from qos_engine import __version__
-from qos_engine.main import QOSEngine, run_server
+from qos_engine import IBMRuntimeBackend, IonQBackend, QOSEngine, __version__
+from qos_engine.cli_docs import list_topics, show_docs
+from qos_engine.main import QosServiceServicer, run_server
 from qos_engine.proto import qos_engine_pb2, qos_engine_pb2_grpc
+from qos_engine.runtime.knitter import Knitter, KnitTask
 
 console = Console()
 err_console = Console(stderr=True)
@@ -92,12 +99,26 @@ def _render_job_table(title: str, jobs: Sequence[Any], empty_msg: str) -> None:
     console.print(tbl)
 
 
-def _cmd_queue(host: str) -> None:
+def _cmd_queue(host: str, as_json: bool = False) -> None:
     channel = grpc.insecure_channel(host)
     stub = qos_engine_pb2_grpc.QosServiceStub(channel)
     try:
         with console.status(f"[cyan]Querying queue on {host}...[/]", spinner="dots"):
             res = stub.GetQueueStatus(qos_engine_pb2.GetQueueStatusRequest())
+        if as_json:
+            payload = {
+                "pending_jobs": [
+                    {"job_id": j.job_id, "status": j.status, "arrival_time": j.arrival_time}
+                    for j in res.pending_jobs
+                ],
+                "completed_jobs": [
+                    {"job_id": j.job_id, "status": j.status, "arrival_time": j.arrival_time}
+                    for j in res.completed_jobs
+                ],
+            }
+            print(json.dumps(payload, indent=2))
+            return
+
         _banner()
         _render_job_table("Pending Jobs", res.pending_jobs, "No pending jobs in queue.")
         _render_job_table("Completed Jobs", res.completed_jobs, "No completed jobs yet.")
@@ -106,12 +127,56 @@ def _cmd_queue(host: str) -> None:
         sys.exit(1)
 
 
-def _cmd_compile(circuit_path: Optional[str], budget: int, as_json: bool) -> None:
-    qasm = _read_qasm(circuit_path)
-    with console.status("[cyan]Running Frontend -> Analyzer -> OptimizerPipeline...[/]", spinner="dots"):
-        qernel: Dict[str, Any] = QOSEngine().compile(qasm, optimization_budget=budget)
+def _build_top_view(host: str, res: Any) -> Panel:
+    tbl = Table(box=box.SIMPLE_HEAVY, expand=True)
+    tbl.add_column("Queue", style="bold white", width=10)
+    tbl.add_column("Job ID", style="cyan", width=12)
+    tbl.add_column("Status", width=14)
+    tbl.add_column("Arrival Time", justify="right", style="dim")
+    for j in res.pending_jobs:
+        tbl.add_row("PENDING", j.job_id, _status_badge(j.status), f"{j.arrival_time:.3f}")
+    for j in list(res.completed_jobs)[-15:]:
+        tbl.add_row("DONE", j.job_id, _status_badge(j.status), f"{j.arrival_time:.3f}")
+    if not res.pending_jobs and not res.completed_jobs:
+        tbl.add_row("-", "[dim]empty[/]", "-", "-")
+    return Panel(
+        tbl,
+        title=(
+            f"[bold cyan]QOS Live Monitor[/] ({host})  "
+            f"pending={len(res.pending_jobs)} completed={len(res.completed_jobs)}"
+        ),
+        border_style="cyan",
+    )
 
-    summary = {
+
+def _cmd_top(host: str, interval: float, once: bool) -> None:
+    channel = grpc.insecure_channel(host)
+    stub = qos_engine_pb2_grpc.QosServiceStub(channel)
+    try:
+        if once:
+            res = stub.GetQueueStatus(qos_engine_pb2.GetQueueStatusRequest())
+            console.print(_build_top_view(host, res))
+            return
+        with Live(console=console, refresh_per_second=4) as live:
+            while True:
+                res = stub.GetQueueStatus(qos_engine_pb2.GetQueueStatusRequest())
+                live.update(_build_top_view(host, res))
+                time.sleep(interval)
+    except KeyboardInterrupt:
+        console.print("[dim]Stopped live queue monitor.[/]")
+    except grpc.RpcError as exc:
+        err_console.print(f"[bold red]gRPC Error ({exc.code()}):[/] {exc.details()}")
+        sys.exit(1)
+
+
+def _cmd_compile(circuit_path: Optional[str], budget: int, partition: bool, as_json: bool) -> None:
+    qasm = _read_qasm(circuit_path)
+    engine = QOSEngine()
+    with console.status("[cyan]Running Frontend -> Analyzer -> OptimizerPipeline...[/]", spinner="dots"):
+        qernel: Dict[str, Any] = engine.compile(qasm, optimization_budget=budget)
+        sub_qernels = engine.compile_and_partition(qasm, optimization_budget=budget) if partition else []
+
+    summary: Dict[str, Any] = {
         "num_qubits": qernel.get("num_qubits"),
         "gate_count": qernel.get("gate_count"),
         "critical_path_length": qernel.get("critical_path_length"),
@@ -119,7 +184,14 @@ def _cmd_compile(circuit_path: Optional[str], budget: int, as_json: bool) -> Non
         "refined_qir_edges": qernel.get("refined_qir_edges"),
         "num_cuts": qernel.get("num_cuts", 0),
         "native_rust_passes": qernel.get("native_rust_passes", []),
+        "native_qir_depth": qernel.get("native_qir_depth"),
     }
+    if partition:
+        summary["partitions"] = [
+            {"id": sq["id"], "num_qubits": sq["num_qubits"], "qubit_map": sq["qubit_map"]}
+            for sq in sub_qernels
+        ]
+
     if as_json:
         print(json.dumps(summary, indent=2))
         return
@@ -130,6 +202,8 @@ def _cmd_compile(circuit_path: Optional[str], budget: int, as_json: bool) -> Non
     tbl.add_column("Value", style="cyan")
     tbl.add_row("Logical Qubits", str(summary["num_qubits"]))
     tbl.add_row("Critical Path Depth", str(summary["critical_path_length"]))
+    if summary["native_qir_depth"] is not None:
+        tbl.add_row("C++ QIR Depth", str(summary["native_qir_depth"]))
     er = summary["entanglement_ratio"] or 0.0
     tbl.add_row("Entanglement Ratio", f"{er:.3f}")
     tbl.add_row("Gate Histogram", json.dumps(summary["gate_count"]))
@@ -137,17 +211,23 @@ def _cmd_compile(circuit_path: Optional[str], budget: int, as_json: bool) -> Non
     tbl.add_row("Virtual Cuts", str(summary["num_cuts"]))
     rust_passes = ", ".join(summary["native_rust_passes"]) or "fallback (Python only)"
     tbl.add_row("Rust Native Passes", rust_passes)
+    if partition:
+        tbl.add_row("Cut Partitions", json.dumps(summary["partitions"]))
     console.print(tbl)
 
 
-def _cmd_benchmark(num_jobs: int) -> None:
+def _cmd_benchmark(num_jobs: int, as_json: bool = False) -> None:
     from qos_engine.benchmark import benchmark_hrrn_vs_fcfs, benchmark_routing_overhead
 
-    _banner()
     with console.status(f"[cyan]Benchmarking linear SWAP routing & {num_jobs}-job queue...[/]", spinner="dots"):
         logical, swaps = benchmark_routing_overhead()
         metrics = benchmark_hrrn_vs_fcfs(num_jobs=num_jobs)
 
+    if as_json:
+        print(json.dumps({"logical_gates": logical, "inserted_swaps": swaps, **metrics}, indent=2))
+        return
+
+    _banner()
     tbl = Table(
         title=f"Scheduler Benchmark ({num_jobs} Mixed Jobs)",
         box=box.ROUNDED,
@@ -164,21 +244,10 @@ def _cmd_benchmark(num_jobs: int) -> None:
         f"{metrics['hrrn_max_wait_s']:.3f}",
     )
     console.print(tbl)
-    console.print(
-        f"[bold]5-Qubit Linear Routing:[/] logical_gates={logical}, inserted_swaps={swaps}"
-    )
+    console.print(f"[bold]5-Qubit Linear Routing:[/] logical_gates={logical}, inserted_swaps={swaps}")
 
 
-def _cmd_doctor() -> None:
-    _banner()
-    tbl = Table(title="QOS Environment & Native Core Diagnostics", box=box.ROUNDED, border_style="cyan", expand=False)
-    tbl.add_column("Component", style="bold white")
-    tbl.add_column("Status")
-    tbl.add_column("Details", style="dim")
-
-    py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-    tbl.add_row("Python", "[bold green]OK[/]", f"{py_ver} ({ssl.OPENSSL_VERSION})")
-
+def _cmd_doctor(ping_host: Optional[str] = None, as_json: bool = False) -> None:
     modules = [
         ("qiskit", "Frontend parsing & transpilation"),
         ("qiskit_qasm3_import", "OpenQASM 3.0 AST parser"),
@@ -187,15 +256,153 @@ def _cmd_doctor() -> None:
         ("qos_ir_core", "C++17 PyBind11 QIR / RefinedQIR core"),
         ("qos_mp_core", "C++17 PyBind11 Multi-Programmer bundler"),
         ("qos_compiler_core", "Rust PyO3 peephole & routing core"),
+        ("cirq", "Optional Cirq frontend adapter"),
+        ("pennylane", "Optional PennyLane frontend adapter"),
+    ]
+    report: List[Dict[str, str]] = [
+        {
+            "component": "python",
+            "status": "OK",
+            "details": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro} "
+                       f"({ssl.OPENSSL_VERSION})",
+        }
     ]
     for mod_name, desc in modules:
         try:
             mod = importlib.import_module(mod_name)
             ver = getattr(mod, "__version__", "loaded")
-            tbl.add_row(mod_name, "[bold green]READY[/]", f"{desc} ({ver})")
+            report.append({"component": mod_name, "status": "READY", "details": f"{desc} ({ver})"})
         except ImportError:
-            tbl.add_row(mod_name, "[bold yellow]MISSING[/]", desc)
+            status = "OPTIONAL" if mod_name in {"cirq", "pennylane"} else "MISSING"
+            report.append({"component": mod_name, "status": status, "details": desc})
+
+    if ping_host:
+        try:
+            ch = grpc.insecure_channel(ping_host)
+            grpc.channel_ready_future(ch).result(timeout=1.5)
+            report.append({"component": "grpc_daemon", "status": "ONLINE", "details": ping_host})
+        except Exception:
+            report.append({"component": "grpc_daemon", "status": "OFFLINE", "details": ping_host})
+
+    if as_json:
+        print(json.dumps(report, indent=2))
+        return
+
+    _banner()
+    tbl = Table(title="QOS Environment & Native Core Diagnostics", box=box.ROUNDED, border_style="cyan", expand=False)
+    tbl.add_column("Component", style="bold white")
+    tbl.add_column("Status")
+    tbl.add_column("Details", style="dim")
+    for row in report:
+        st = row["status"]
+        badge = {
+            "OK": "[bold green]OK[/]",
+            "READY": "[bold green]READY[/]",
+            "ONLINE": "[bold green]ONLINE[/]",
+            "OPTIONAL": "[dim yellow]OPTIONAL[/]",
+        }.get(st, f"[bold red]{st}[/]")
+        tbl.add_row(row["component"], badge, row["details"])
     console.print(tbl)
+
+
+def _cmd_live(num_jobs: int) -> None:
+    """Run an end-to-end live Quantum OS operational exercise across all layers."""
+    _banner()
+    console.print(Panel(
+        "[bold]Live Operational Suite[/] — exercising real compilation, Rust commutation & routing, "
+        "IBM vs IonQ HAL transpilation, C++ spatial multiprogramming, Knitter, and gRPC HRRN dispatch.",
+        border_style="green",
+        box=box.ROUNDED,
+    ))
+
+    qasm3 = (
+        'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[4] q;\n'
+        'rz(0.25) q[0]; x q[1]; rz(0.5) q[0]; h q[2]; cx q[0], q[3]; cx q[2], q[3];'
+    )
+    engine = QOSEngine()
+    qernel = engine.compile(qasm3, optimization_budget=2)
+    partitions = engine.compile_and_partition(qasm3, optimization_budget=2)
+
+    # Multi-vendor HAL comparison (IBM linear vs IonQ all-to-all)
+    from qiskit import qasm3 as q3
+    qc = q3.loads(qasm3)
+    ibm = IBMRuntimeBackend.from_backend(
+        GenericBackendV2(num_qubits=5, coupling_map=[[0, 1], [1, 2], [2, 3], [3, 4]], seed=11)
+    )
+    ionq = IonQBackend(num_qubits=11, executor=lambda p, shots: {"0000": shots})
+    phys_ibm = ibm.transpile(qc, optimization_level=2)
+    phys_ionq = ionq.transpile(qc, optimization_level=2)
+
+    # Rust lookahead routing check
+    import qos_compiler_core
+    rc = qos_compiler_core.NativeCircuit(4)
+    rc.add_gate("rz", [0], [0.2])
+    rc.add_gate("x", [1])
+    rc.add_gate("rz", [0], [0.3])
+    merged = rc.merge_rz()
+    rc.add_gate("cx", [0, 3])
+    lookahead_swaps = rc.route_lookahead([(0, 1), (1, 2), (2, 3)], lookahead_depth=5)
+
+    # Knitter tensor recombination check
+    with Knitter(num_workers=2) as knitter:
+        dist = knitter.knit(
+            [
+                KnitTask("p0", {"0": 75, "1": 25}, num_qubits=1, cut_index=0),
+                KnitTask("p1", {"00": 50, "11": 50}, num_qubits=2, cut_index=1),
+            ],
+            original_num_qubits=3,
+        )
+
+    ops_tbl = Table(title="Live Subsystem Execution Summary", box=box.ROUNDED, border_style="cyan")
+    ops_tbl.add_column("Subsystem", style="bold white")
+    ops_tbl.add_column("Observed Live Result", style="green")
+    ops_tbl.add_row("QOSEngine + C++ QIR", f"qubits={qernel['num_qubits']}, depth={qernel.get('native_qir_depth')}, "
+                                           f"partitions={len(partitions)}")
+    ops_tbl.add_row("Rust qos_compiler_core", f"wire-commuting rz_merged={merged}, lookahead_swaps={lookahead_swaps}")
+    ops_tbl.add_row("IBM HAL (5q linear)", f"depth={phys_ibm.depth}, swaps={phys_ibm.swap_count}")
+    ops_tbl.add_row("IonQ HAL (all-to-all)", f"depth={phys_ionq.depth}, swaps={phys_ionq.swap_count}")
+    ops_tbl.add_row("Knitter Map-Reduce", f"states={len(dist)}, prob_sum={sum(dist.values()):.4f}")
+    console.print(ops_tbl)
+
+    # Live embedded gRPC server + concurrent job stream
+    async def _stream_grpc() -> None:
+        servicer = QosServiceServicer()
+        server = aio.server()
+        qos_engine_pb2_grpc.add_QosServiceServicer_to_server(servicer, server)
+        port = server.add_insecure_port("127.0.0.1:0")
+        await server.start()
+        worker = asyncio.create_task(servicer.scheduler.run(poll_interval_s=0.01))
+        t0 = time.perf_counter()
+        try:
+            async with aio.insecure_channel(f"127.0.0.1:{port}") as channel:
+                stub = qos_engine_pb2_grpc.QosServiceStub(channel)
+                sub_tasks = [
+                    stub.SubmitCircuit(qos_engine_pb2.SubmitCircuitRequest(qasm_string=qasm3))
+                    for _ in range(num_jobs)
+                ]
+                responses = await asyncio.gather(*sub_tasks)
+                with Live(console=console, refresh_per_second=8) as live:
+                    while True:
+                        st = await stub.GetQueueStatus(qos_engine_pb2.GetQueueStatusRequest())
+                        live.update(_build_top_view(f"127.0.0.1:{port}", st))
+                        if len(st.completed_jobs) >= len(responses):
+                            break
+                        await asyncio.sleep(0.05)
+        finally:
+            servicer.scheduler.stop()
+            worker.cancel()
+            try:
+                await worker
+            except asyncio.CancelledError:
+                pass
+            await server.stop(0)
+        elapsed = time.perf_counter() - t0
+        console.print(
+            f"[bold green]Live gRPC Batch Complete:[/] {num_jobs} OpenQASM 3.0 jobs scheduled & "
+            f"completed in {elapsed:.3f}s ({num_jobs / max(elapsed, 1e-6):.1f} jobs/s)."
+        )
+
+    asyncio.run(_stream_grpc())
 
 
 def _cmd_serve(listen_addr: str, process_queue: bool) -> None:
@@ -213,7 +420,20 @@ def _cmd_serve(listen_addr: str, process_queue: bool) -> None:
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
     """Run the qos-cli entry point."""
-    parser = argparse.ArgumentParser(prog="qos-cli", description="QOS Engine CLI")
+    epilog = (
+        "Examples:\n"
+        "  qos-cli doctor\n"
+        "  qos-cli docs optimizer\n"
+        "  qos-cli live --jobs 12\n"
+        "  qos-cli compile --circuit circuit.qasm --partition\n"
+        "  qos-cli serve & qos-cli submit --circuit circuit.qasm && qos-cli top --once\n"
+    )
+    parser = argparse.ArgumentParser(
+        prog="qos-cli",
+        description="QOS Engine CLI — Quantum OS Compiler, Virtualizer & HRRN Kernel",
+        epilog=epilog,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--host", default="127.0.0.1:50051", help="gRPC server address")
     subparsers = parser.add_subparsers(dest="action", required=True)
 
@@ -223,10 +443,17 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
 
     p_queue = subparsers.add_parser("queue", help="Inspect pending and completed scheduler jobs")
     p_queue.add_argument("--host", default=None, help="Override gRPC server address")
+    p_queue.add_argument("--json", action="store_true", dest="as_json", help="Emit raw JSON output")
+
+    p_top = subparsers.add_parser("top", help="Live auto-refreshing gRPC queue monitor")
+    p_top.add_argument("--host", default=None, help="Override gRPC server address")
+    p_top.add_argument("--interval", type=float, default=0.5, help="Refresh interval in seconds")
+    p_top.add_argument("--once", action="store_true", help="Render a single snapshot and exit")
 
     p_compile = subparsers.add_parser("compile", help="Compile a QASM file locally and print Qernel profile")
     p_compile.add_argument("--circuit", required=False, help="Path to OpenQASM 2.0/3.0 file")
     p_compile.add_argument("--budget", type=int, default=2, help="Optimization budget")
+    p_compile.add_argument("--partition", action="store_true", help="Split cut sub-Qernels")
     p_compile.add_argument("--json", action="store_true", dest="as_json", help="Emit raw JSON output")
 
     p_serve = subparsers.add_parser("serve", help="Start the QOS gRPC server and HRRN scheduler loop")
@@ -235,8 +462,18 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
 
     p_bench = subparsers.add_parser("benchmark", help="Run routing overhead and HRRN vs FCFS benchmarks")
     p_bench.add_argument("--jobs", type=int, default=50, help="Number of jobs to simulate")
+    p_bench.add_argument("--json", action="store_true", dest="as_json", help="Emit raw JSON output")
 
-    subparsers.add_parser("doctor", help="Check Python, Qiskit, gRPC, and C++/Rust native extensions")
+    p_doc = subparsers.add_parser("doctor", help="Check Python, Qiskit, gRPC, and C++/Rust native extensions")
+    p_doc.add_argument("--ping", default=None, help="Optional gRPC host:port to probe")
+    p_doc.add_argument("--json", action="store_true", dest="as_json", help="Emit raw JSON output")
+
+    p_docs = subparsers.add_parser("docs", help="Read in-depth documentation directly in the terminal")
+    p_docs.add_argument("topic", nargs="?", choices=list_topics(), help="Documentation section")
+    p_docs.add_argument("--all", action="store_true", dest="show_all", help="Print all documentation sections")
+
+    p_live = subparsers.add_parser("live", help="Run live interactive multi-layer Quantum OS suite")
+    p_live.add_argument("--jobs", type=int, default=10, help="Concurrent gRPC jobs to stream")
 
     args = parser.parse_args(argv)
     host = getattr(args, "host", None) or "127.0.0.1:50051"
@@ -244,15 +481,22 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     if args.action == "submit":
         _cmd_submit(host, args.circuit)
     elif args.action == "queue":
-        _cmd_queue(host)
+        _cmd_queue(host, args.as_json)
+    elif args.action == "top":
+        _cmd_top(host, args.interval, args.once)
     elif args.action == "compile":
-        _cmd_compile(args.circuit, args.budget, args.as_json)
+        _cmd_compile(args.circuit, args.budget, args.partition, args.as_json)
     elif args.action == "serve":
         _cmd_serve(args.listen, not args.no_worker)
     elif args.action == "benchmark":
-        _cmd_benchmark(args.jobs)
+        _cmd_benchmark(args.jobs, args.as_json)
     elif args.action == "doctor":
-        _cmd_doctor()
+        _cmd_doctor(args.ping, args.as_json)
+    elif args.action == "docs":
+        if not show_docs(console, topic=args.topic, show_all=args.show_all):
+            sys.exit(1)
+    elif args.action == "live":
+        _cmd_live(args.jobs)
 
 
 __all__ = ["main"]

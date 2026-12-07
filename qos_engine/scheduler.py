@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 from .frontend.adapters.openqasm_adapter import OpenQASMAdapter
 from .frontend.analyzer import Analyzer
 from .parser import QASMParser
+from .runtime.multi_programmer import HardwareTopology, MultiProgrammer, QernelDescriptor
 from .topology import TopologyRouter
 
 
@@ -109,6 +110,29 @@ class HRRNScheduler:
             processed = await self.process_once()
             if processed is None:
                 await asyncio.sleep(poll_interval_s)
+
+    def bundle_jobs(self, topology: Any, compat_threshold: float = 0.6) -> List[List[str]]:
+        """Group currently queued jobs into spatially multiplexed bundles via C++ ``qos_mp_core``."""
+        if not self.queue or MultiProgrammer is None or QernelDescriptor is None:
+            return [[j.id] for j in self.queue]
+        if not isinstance(topology, HardwareTopology):
+            raise TypeError("topology must be a qos_mp_core.HardwareTopology instance")
+
+        descriptors: List[Any] = []
+        for job in self.queue:
+            desc = QernelDescriptor()
+            desc.id = job.id
+            desc.num_qubits = max(int(job.qernel_data.get("num_qubits", 1)), 1)
+            crit_len = int(job.qernel_data.get("critical_path_length", job.qernel_data.get("depth", 1)))
+            desc.depth = float(max(crit_len, 1))
+            desc.entanglement_ratio = float(job.qernel_data.get("entanglement_ratio", 0.0))
+            total_gates = max(len(job.qernel_data.get("gates", [])), 1)
+            crit = max(desc.depth, 1.0)
+            desc.parallelism = min(1.0, total_gates / (crit * max(desc.num_qubits, 1)))
+            descriptors.append(desc)
+
+        mp = MultiProgrammer(topology, compat_threshold=compat_threshold)
+        return mp.bundle(descriptors)
 
     def stop(self) -> None:
         """Stop the background scheduling loop."""
