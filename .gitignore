@@ -1,0 +1,38 @@
+# Byte-compiled / Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Native compiled extensions & Rust build outputs
+*.so
+*.dylib
+*.dll
+native/rust/target/
+
+# Packaging / build artifacts
+build/
+dist/
+*.whl
+*.tar.gz
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Test, lint & type caches
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Generated docs build output
+docs/rst/_build/
+
+# OS / editor noise
+.DS_Store
+*.swp
+*.swo

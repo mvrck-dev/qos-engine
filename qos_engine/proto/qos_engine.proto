@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package qos_engine;
+
+service QosService {
+  rpc SubmitCircuit(SubmitCircuitRequest) returns (SubmitCircuitResponse) {}
+  rpc GetQueueStatus(GetQueueStatusRequest) returns (GetQueueStatusResponse) {}
+}
+
+message SubmitCircuitRequest {
+  string qasm_string = 1;
+}
+
+message SubmitCircuitResponse {
+  string job_id = 1;
+  string status = 2;
+}
+
+message GetQueueStatusRequest {
+}
+
+message JobStatus {
+  string job_id = 1;
+  string status = 2;
+  double arrival_time = 3;
+}
+
+message GetQueueStatusResponse {
+  repeated JobStatus pending_jobs = 1;
+  repeated JobStatus completed_jobs = 2;
+}
+

@@ -1,0 +1,27 @@
+# Development and Release Lifecycle
+
+## Delivery stages
+
+1. **Contract** — define canonical Qernel and HAL interfaces.
+2. **Adapter** — translate an SDK circuit into the canonical representation.
+3. **Analysis** — run deterministic frontend passes.
+4. **Optimization** — apply reversible, budget-bounded transformations.
+5. **Virtualization** — transpile and execute only through a `QuantumBackend` implementation.
+6. **Runtime** — estimate, bundle, schedule, execute, and knit results.
+7. **Validation** — unit, integration, packaging, and hardware-fake tests.
+
+## Quality gates
+
+- Every public behavior change includes a focused regression test.
+- Vendor-specific objects never leave the frontend/virtualizer boundaries.
+- Tests are hermetic and must not require credentials or physical quantum hardware.
+- The project test suite must pass before merge or release.
+- New dependencies require a minimum supported Python version and license check.
+
+## Current implementation priorities
+
+- A unified `QOSEngine` compile/execute API.
+- Complete backend registry and fake-backend execution coverage.
+- Expanded adapter support and strict conversion validation.
+- Multiprogramming compatibility and result disaggregation tests.
+- Continuous integration for tests, package builds, and generated API documentation.

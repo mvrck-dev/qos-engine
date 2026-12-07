@@ -1,0 +1,30 @@
+---
+title: System Architecture
+description: The architecture of the QOS Engine.
+---
+
+# System Architecture
+
+This document describes the design of the QOS Engine.
+
+## Tech Stack
+
+The QOS Engine uses these technologies:
+
+*   **Python**: The main programming language.
+*   **C++**: The language for high-performance calculations.
+*   **Qiskit**: The library for quantum operations.
+*   **gRPC & CLI**: High-performance RPC gateway and CLI control plane.
+
+## The Multi-Programmer
+
+The multi-programmer increases the efficiency of the QPU. It puts multiple quantum jobs on the same QPU at the same time.
+
+### Compatibility Score
+
+The C++ core calculates a compatibility score for quantum jobs. It uses this formula:
+
+`Score = (alpha * Effective Utilization) + (beta * Entanglement Ratio) + (gamma * Parallelism)`
+
+If the score is more than 0.6, the multi-programmer combines the jobs. If the score is less than 0.6, the jobs must run separately. This prevents crosstalk errors.
+

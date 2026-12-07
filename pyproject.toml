@@ -1,0 +1,70 @@
+[build-system]
+requires = ["setuptools>=61.0", "pybind11>=2.12"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qos-engine"
+version = "0.1.0"
+description = "Hardware-agnostic quantum compiler and execution engine"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "Apache-2.0"
+authors = [{ name = "Rupankar Das" }]
+keywords = ["quantum", "compiler", "hardware-agnostic", "QASM", "QIR"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+    "qiskit>=1.0.0",
+    "qiskit-qasm3-import>=0.5.0",
+    "qiskit-ibm-runtime>=0.20.0",
+    "networkx>=3.0",
+    "grpcio>=1.62.0",
+    "grpcio-tools>=1.62.0"
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-cov", "black", "flake8", "mypy", "pybind11>=2.12", "maturin>=1.16,<2", "build", "twine"]
+docs = ["sphinx>=7", "sphinx-rtd-theme>=2", "rst2pdf>=0.101"]
+
+[project.scripts]
+qos-cli = "qos_engine.cli:main"
+qos-server = "qos_engine.main:run_server"
+
+[project.urls]
+Documentation = "https://github.com/mvrck-dev/qos-engine/blob/main/docs/QOS-documentation.pdf"
+Source = "https://github.com/mvrck-dev/qos-engine"
+Issues = "https://github.com/mvrck-dev/qos-engine/issues"
+
+[tool.setuptools.packages.find]
+include = ["qos_engine*"]
+exclude = ["tests*", "references*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.black]
+line-length = 120
+exclude = '''
+/(
+    \.git
+  | \.venv
+  | venv
+  | build
+  | dist
+  | qos_engine/proto
+  | references
+)/
+'''
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+exclude = ["qos_engine/proto", "references", "venv", "build"]

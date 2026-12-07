@@ -1,0 +1,24 @@
+---
+title: Introduction
+description: Overview of the Quantum Operating System (QOS) Engine.
+---
+
+# Introduction
+
+The Quantum Operating System (QOS) Engine manages quantum hardware. It compiles quantum programs and schedules them on the Quantum Processing Unit (QPU). 
+
+## Purpose
+
+The QOS Engine translates high-level quantum code into physical hardware instructions. 
+
+Classical computers can pause programs. Quantum computers cannot pause programs. The QOS Engine uses new methods to schedule and route quantum programs.
+
+## Components
+
+The QOS Engine has these primary components:
+
+1. **Parser**: The parser reads OpenQASM code. It creates a Directed Acyclic Graph (DAG).
+2. **Topology Router**: The router changes the DAG to fit the physical QPU. It adds SWAP operations when necessary.
+3. **Scheduler**: The scheduler uses the Highest Response Ratio Next (HRRN) rule. It gives priority to quantum jobs.
+4. **Multi-Programmer**: The multi-programmer combines small quantum jobs into one large job. It uses a C++ core to calculate compatibility.
+

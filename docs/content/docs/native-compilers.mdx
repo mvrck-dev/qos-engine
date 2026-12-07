@@ -1,0 +1,37 @@
+# Native Compiler Architecture
+
+## Separation of responsibilities
+
+- **C++ / PyBind11** owns graph structures and native kernels: QIR, refined interaction graphs, critical path data, and multiprogramming topology primitives.
+- **Rust / PyO3** owns original compiler passes: barrier removal, adjacent inverse cancellation, RZ merging, and topology routing.
+- **Python** owns SDK adapters, orchestration, scheduler policy, backend registration, estimation, and public APIs.
+
+This is an original implementation: it defines independent APIs and graph models rather than reusing or wrapping TKET2 implementation internals.
+
+## Native build lifecycle
+
+```text
+Python source
+  ├── C++ PyBind11 build (setuptools)
+  │     ├── qos_ir_core
+  │     └── qos_mp_core
+  └── Rust PyO3 build (maturin)
+        └── qos_compiler_core
+```
+
+Native modules are optional acceleration boundaries. Python fallbacks remain the correctness baseline.
+
+## Supported native passes
+
+- Barrier removal
+- Adjacent inverse-pair cancellation
+- Adjacent RZ merging
+- Linear topology routing with inserted SWAP gates
+- Native QIR statistics and graph access
+
+## Validation requirements
+
+- Unit tests must cover native and Python behavior independently.
+- Native passes must preserve gate semantics or report a rewrite as unsupported.
+- Routing must only insert valid SWAP operations on declared coupling edges.
+- C++ and Rust wheels must run their native test suites before release.

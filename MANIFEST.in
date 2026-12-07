@@ -1,0 +1,13 @@
+include README.md
+include LICENSE
+include pyproject.toml
+include setup.py
+recursive-include docs *.rst *.py *.mdx *.pdf
+recursive-include native/rust *.toml *.lock *.rs
+recursive-include qos_engine *.py *.pyi py.typed *.proto *.cpp
+prune native/rust/target
+prune docs/rst/_build
+prune references
+prune build
+prune tests
+global-exclude *.py[cod] *.so *.dylib *.DS_Store

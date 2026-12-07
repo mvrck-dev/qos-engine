@@ -1,0 +1,11 @@
+[package]
+name = "qos_compiler_core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "qos_compiler_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.28", features = ["extension-module"] }
