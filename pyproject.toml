@@ -26,7 +26,8 @@ dependencies = [
     "qiskit-ibm-runtime>=0.20.0",
     "networkx>=3.0",
     "grpcio>=1.62.0",
-    "grpcio-tools>=1.62.0"
+    "grpcio-tools>=1.62.0",
+    "rich>=13.0"
 ]
 
 [project.optional-dependencies]

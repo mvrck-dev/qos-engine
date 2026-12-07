@@ -34,8 +34,11 @@ qos-cli serve --listen [::]:50051
 In another terminal, compile locally, submit circuits, inspect the queue, or run benchmarks:
 
 ```bash
-# Local compilation & Qernel profiling
-qos-cli compile --circuit path/to/circuit.qasm
+# Environment & C++/Rust native core diagnostics
+qos-cli doctor
+
+# Local compilation & Qernel profiling (add --json for machine-readable output)
+qos-cli compile --circuit path/to/circuit.qasm --budget 2
 
 # Submit OpenQASM 2.0 / 3.0 job to the gRPC HRRN queue
 qos-cli submit --circuit path/to/circuit.qasm --host 127.0.0.1:50051

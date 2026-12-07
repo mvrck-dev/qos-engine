@@ -326,10 +326,20 @@ def test_cli_submit_and_queue_against_grpc_server(tmp_path, monkeypatch, capsys)
         with pytest.raises(SystemExit):
             cli_main()
 
+        monkeypatch.setattr(sys, "argv", ["qos-cli", "compile", "--circuit", str(qasm_file), "--json"])
+        cli_main()
+        out_compile_json = capsys.readouterr().out
+        assert '"num_qubits": 2' in out_compile_json
+
         monkeypatch.setattr(sys, "argv", ["qos-cli", "compile", "--circuit", str(qasm_file)])
         cli_main()
-        out_compile = capsys.readouterr().out
-        assert '"num_qubits": 2' in out_compile
+        out_compile_rich = capsys.readouterr().out
+        assert "Qernel Compilation Profile" in out_compile_rich
+
+        monkeypatch.setattr(sys, "argv", ["qos-cli", "doctor"])
+        cli_main()
+        out_doctor = capsys.readouterr().out
+        assert "QOS Environment & Native Core Diagnostics" in out_doctor
 
         monkeypatch.setattr(sys, "argv", ["qos-cli", "benchmark", "--jobs", "20"])
         cli_main()
